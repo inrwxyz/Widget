@@ -67,7 +67,7 @@ namespace {
         return false;
     }
 
-    UniqueHInternet session{::WinHttpOpen(L"Widget/0.2", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    UniqueHInternet session{::WinHttpOpen(L"Widget/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                           WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
     if (!session) {
         outError = "Failed to initialize WinHTTP session";
@@ -142,11 +142,18 @@ namespace {
     return std::string(buf);
 }
 
-} // namespace
+[[nodiscard]] std::string NormalizeTitleKey(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        if (std::isalnum(c)) {
+            out.push_back(static_cast<char>(std::tolower(c)));
+        }
+    }
+    return out;
+}
 
-PosterSearchService::~PosterSearchService() = default;
-
-std::vector<SearchPosterResult> ParseImdbSuggestionJson(std::string_view json) {
+[[nodiscard]] std::vector<SearchPosterResult> ParseImdbRaw(std::string_view json, bool includeMissingPoster) {
     std::vector<SearchPosterResult> results;
     const auto root = ParseJson(json);
     if (!root.has_value() || !root->isObject()) return results;
@@ -176,16 +183,26 @@ std::vector<SearchPosterResult> ParseImdbSuggestionJson(std::string_view json) {
                 r.imageUrl = ShrinkAmazonPosterUrl(urlV->asString());
             }
         }
-        if (!r.imageUrl.empty()) {
+        if (!r.imageUrl.empty() || includeMissingPoster) {
             results.push_back(std::move(r));
         }
-        if (results.size() >= 6) break;
+        if (results.size() >= 8) break;
     }
     return results;
 }
 
-std::vector<SearchPosterResult> ParseTvmazeSearchJson(std::string_view json) {
-    std::vector<SearchPosterResult> results;
+} // namespace
+
+PosterSearchService::~PosterSearchService() = default;
+
+std::vector<SearchPosterResult> ParseImdbSuggestionJson(std::string_view json) {
+    auto res = ParseImdbRaw(json, false);
+    if (res.size() > 6) res.resize(6);
+    return res;
+}
+
+std::vector<TvmazeShowMatch> ParseTvmazeSearchMatches(std::string_view json) {
+    std::vector<TvmazeShowMatch> results;
     const auto root = ParseJson(json);
     if (!root.has_value() || !root->isArray()) return results;
 
@@ -193,33 +210,118 @@ std::vector<SearchPosterResult> ParseTvmazeSearchJson(std::string_view json) {
         if (!entry.isObject()) continue;
         const auto* show = entry.find("show");
         if (!show || !show->isObject()) continue;
-        SearchPosterResult r{};
-        if (const auto* nV = show->find("name")) r.title = nV->asString();
-        if (r.title.empty()) continue;
-        r.kind = "series";
+        TvmazeShowMatch m{};
+        if (const auto* idV = show->find("id"); idV && idV->isNumber()) {
+            m.showId = idV->asInt(0);
+        }
+        if (const auto* stV = show->find("status"); stV && stV->isString()) {
+            m.status = stV->asString();
+        }
+        if (const auto* nV = show->find("name")) m.item.title = nV->asString();
+        if (m.item.title.empty()) continue;
+        m.item.kind = "series";
         if (const auto* pV = show->find("premiered"); pV && pV->isString()) {
             const auto s = pV->asString();
             if (ParseIsoDate(s).has_value()) {
-                r.releaseDate = s;
-                r.year = s.substr(0, 4);
+                m.item.releaseDate = s;
+                m.item.year = s.substr(0, 4);
             }
         }
         if (const auto* imgObj = show->find("image"); imgObj && imgObj->isObject()) {
-            if (const auto* medV = imgObj->find("medium"); medV && medV->isString()) {
-                r.imageUrl = medV->asString();
-            } else if (const auto* origV = imgObj->find("original"); origV && origV->isString()) {
-                r.imageUrl = origV->asString();
+            if (const auto* origV = imgObj->find("original"); origV && origV->isString()) {
+                m.item.imageUrl = origV->asString();
+            }
+            if (m.item.imageUrl.empty()) {
+                if (const auto* medV = imgObj->find("medium"); medV && medV->isString()) {
+                    m.item.imageUrl = medV->asString();
+                }
             }
         }
-        if (!r.imageUrl.empty()) {
-            results.push_back(std::move(r));
+        if (const auto* linksObj = show->find("_links"); linksObj && linksObj->isObject()) {
+            if (const auto* nextObj = linksObj->find("nextepisode"); nextObj && nextObj->isObject()) {
+                if (const auto* hrefV = nextObj->find("href"); hrefV && hrefV->isString()) {
+                    m.nextEpisodeUrl = hrefV->asString();
+                }
+            }
         }
+        results.push_back(std::move(m));
         if (results.size() >= 4) break;
     }
     return results;
 }
 
-uint64_t PosterSearchService::SearchOnline(HWND notifyHwnd, const std::string& query) {
+std::vector<SearchPosterResult> ParseTvmazeSearchJson(std::string_view json) {
+    const auto matches = ParseTvmazeSearchMatches(json);
+    std::vector<SearchPosterResult> results;
+    results.reserve(matches.size());
+    for (const auto& m : matches) {
+        if (!m.item.imageUrl.empty()) {
+            results.push_back(m.item);
+        }
+    }
+    return results;
+}
+
+std::optional<std::string> ParseTvmazeNextEpisodeDateJson(std::string_view json, int& outSeason) {
+    outSeason = 0;
+    const auto root = ParseJson(json);
+    if (!root.has_value() || !root->isObject()) return std::nullopt;
+    const auto* airV = root->find("airdate");
+    if (!airV || !airV->isString()) return std::nullopt;
+    const std::string air = airV->asString();
+    if (!ParseIsoDate(air).has_value()) return std::nullopt;
+    if (const auto* sV = root->find("season"); sV && sV->isNumber()) {
+        outSeason = sV->asInt(0);
+    }
+    return air;
+}
+
+std::optional<std::string> FindFirstUpcomingEpisodeDateJson(
+    std::string_view episodesJson, std::string_view todayIso, int& outSeason) {
+    outSeason = 0;
+    const auto root = ParseJson(episodesJson);
+    if (!root.has_value() || !root->isArray()) return std::nullopt;
+    std::string bestDate;
+    int bestSeason = 0;
+    for (const auto& ep : std::get<JsonArray>(root->data)) {
+        if (!ep.isObject()) continue;
+        const auto* airV = ep.find("airdate");
+        if (!airV || !airV->isString()) continue;
+        const std::string air = airV->asString();
+        if (!ParseIsoDate(air).has_value() || air < todayIso) continue;
+        if (bestDate.empty() || air < bestDate) {
+            bestDate = air;
+            if (const auto* sV = ep.find("season"); sV && sV->isNumber()) {
+                bestSeason = sV->asInt(0);
+            }
+        }
+    }
+    if (bestDate.empty()) return std::nullopt;
+    outSeason = bestSeason;
+    return bestDate;
+}
+
+std::vector<SearchPosterResult> FilterUpcomingPosterResults(
+    const std::vector<SearchPosterResult>& items, int todayYear, std::string_view todayIso) {
+    std::vector<SearchPosterResult> out;
+    out.reserve(items.size());
+    for (const auto& r : items) {
+        if (r.year.empty()) continue;
+        int yr = 0;
+        for (char c : r.year) {
+            if (c >= '0' && c <= '9') yr = yr * 10 + (c - '0');
+            else { yr = 0; break; }
+        }
+        if (yr < todayYear) continue;
+        if (r.kind.rfind("series", 0) == 0 && !r.releaseDate.empty() && r.releaseDate < todayIso) {
+            continue;
+        }
+        out.push_back(r);
+    }
+    return out;
+}
+
+uint64_t PosterSearchService::SearchOnline(HWND notifyHwnd, const std::string& query, bool upcomingOnly) {
     uint64_t reqId = 0;
     {
         std::scoped_lock lk(mu_);
@@ -229,7 +331,7 @@ uint64_t PosterSearchService::SearchOnline(HWND notifyHwnd, const std::string& q
         return reqId;
     }
 
-    searchThread_ = std::jthread([this, notifyHwnd, reqId, query](std::stop_token st) {
+    searchThread_ = std::jthread([this, notifyHwnd, reqId, query, upcomingOnly](std::stop_token st) {
         PosterSearchOutcome out{};
         out.requestId = reqId;
 
@@ -240,26 +342,127 @@ uint64_t PosterSearchService::SearchOnline(HWND notifyHwnd, const std::string& q
 
         std::string body;
         std::string err;
+        std::vector<SearchPosterResult> imdbAll;
         if (HttpGetBytes(imdbUrl, body, err)) {
-            out.results = ParseImdbSuggestionJson(body);
+            imdbAll = ParseImdbRaw(body, upcomingOnly);
+            if (!upcomingOnly) {
+                out.results = imdbAll;
+                if (out.results.size() > 6) out.results.resize(6);
+            }
         }
 
-        if (!st.stop_requested() && out.results.size() < 2) {
+        if (!st.stop_requested() && (upcomingOnly || out.results.size() < 2)) {
             std::string tvBody;
             std::string tvErr;
             const std::wstring tvUrl = Utf8ToUtf16(
                 "https://api.tvmaze.com/search/shows?q=" + encoded);
             if (HttpGetBytes(tvUrl, tvBody, tvErr)) {
-                auto tv = ParseTvmazeSearchJson(tvBody);
-                for (auto& item : tv) {
-                    out.results.push_back(std::move(item));
-                    if (out.results.size() >= 6) break;
+                auto tvMatches = ParseTvmazeSearchMatches(tvBody);
+                if (!upcomingOnly) {
+                    for (auto& m : tvMatches) {
+                        if (!m.item.imageUrl.empty()) {
+                            out.results.push_back(std::move(m.item));
+                            if (out.results.size() >= 8) break;
+                        }
+                    }
+                } else {
+                    const auto today = GetLocalToday();
+                    const std::string todayIso = FormatIsoDate(today);
+                    const int todayYear = static_cast<int>(today.year());
+
+                    auto findFallbackPoster = [&](std::string_view title) -> std::string {
+                        const std::string key = NormalizeTitleKey(title);
+                        for (const auto& ir : imdbAll) {
+                            if (!ir.imageUrl.empty() && NormalizeTitleKey(ir.title) == key) {
+                                return ir.imageUrl;
+                            }
+                        }
+                        for (const auto& tm : tvMatches) {
+                            if (!tm.item.imageUrl.empty() && NormalizeTitleKey(tm.item.title) == key) {
+                                return tm.item.imageUrl;
+                            }
+                        }
+                        for (const auto& ir : imdbAll) {
+                            if (!ir.imageUrl.empty()) return ir.imageUrl;
+                        }
+                        for (const auto& tm : tvMatches) {
+                            if (!tm.item.imageUrl.empty()) return tm.item.imageUrl;
+                        }
+                        return {};
+                    };
+
+                    // 1. Check TVmaze upcoming seasons/next episodes (keeps existing/previous season poster!)
+                    std::vector<std::string> resolvedKeys;
+                    for (auto& m : tvMatches) {
+                        if (st.stop_requested()) return;
+                        std::optional<std::string> nextDate;
+                        int nextSeason = 0;
+
+                        if (!m.nextEpisodeUrl.empty()) {
+                            std::string epBody, epErr;
+                            if (HttpGetBytes(Utf8ToUtf16(m.nextEpisodeUrl), epBody, epErr)) {
+                                nextDate = ParseTvmazeNextEpisodeDateJson(epBody, nextSeason);
+                            }
+                        } else if (m.showId > 0 && m.status != "Ended") {
+                            std::string epBody, epErr;
+                            const std::wstring epUrl = Utf8ToUtf16(
+                                "https://api.tvmaze.com/shows/" + std::to_string(m.showId) + "/episodes");
+                            if (HttpGetBytes(epUrl, epBody, epErr)) {
+                                nextDate = FindFirstUpcomingEpisodeDateJson(epBody, todayIso, nextSeason);
+                            }
+                        }
+
+                        if (nextDate.has_value() && *nextDate >= todayIso) {
+                            m.item.releaseDate = *nextDate;
+                            m.item.year = nextDate->substr(0, 4);
+                            m.item.kind = (nextSeason > 0)
+                                ? ("series · S" + std::to_string(nextSeason))
+                                : "series · next";
+                            if (m.item.imageUrl.empty()) {
+                                m.item.imageUrl = findFallbackPoster(m.item.title);
+                            }
+                            if (!m.item.imageUrl.empty()) {
+                                resolvedKeys.push_back(NormalizeTitleKey(m.item.title));
+                                out.results.push_back(std::move(m.item));
+                            }
+                        }
+                    }
+
+                    // 2. Include upcoming IMDb titles, backfilling missing posters from prior entries if needed
+                    for (auto& ir : imdbAll) {
+                        if (ir.imageUrl.empty()) {
+                            ir.imageUrl = findFallbackPoster(ir.title);
+                        }
+                    }
+                    std::vector<SearchPosterResult> imdbWithPoster;
+                    for (auto& ir : imdbAll) {
+                        if (!ir.imageUrl.empty()) imdbWithPoster.push_back(std::move(ir));
+                    }
+                    for (auto& up : FilterUpcomingPosterResults(imdbWithPoster, todayYear, todayIso)) {
+                        const std::string key = NormalizeTitleKey(up.title);
+                        if (std::find(resolvedKeys.begin(), resolvedKeys.end(), key) == resolvedKeys.end()) {
+                            out.results.push_back(std::move(up));
+                            if (out.results.size() >= 6) break;
+                        }
+                    }
                 }
+            } else if (upcomingOnly) {
+                const auto today = GetLocalToday();
+                const std::string todayIso = FormatIsoDate(today);
+                out.results = FilterUpcomingPosterResults(imdbAll, static_cast<int>(today.year()), todayIso);
+                if (out.results.size() > 6) out.results.resize(6);
             }
             if (err.empty() && !tvErr.empty()) err = tvErr;
         }
 
         if (st.stop_requested()) return;
+
+        if (upcomingOnly && out.results.size() > 6) {
+            out.results.resize(6);
+        }
+        if (upcomingOnly && out.results.empty() && err.empty()) {
+            err = "No upcoming release found yet — enter title & date manually below.";
+        }
 
         out.ok = !out.results.empty();
         if (!out.ok && out.error.empty()) {

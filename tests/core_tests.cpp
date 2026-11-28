@@ -112,6 +112,19 @@ void TestJsonRoundTripAndThemes() {
     btW.kind = WidgetKind::BluetoothMonitor;
     btW.targetDevice = "Sony XM5";
     btW.title = "Sony XM5";
+    cfg.clock.enabled = true;
+    cfg.clock.style = ClockStyle::AnalogDial;
+    cfg.clock.showSeconds = true;
+    cfg.clock.hour24 = true;
+    cfg.clock.dateMode = true;
+    cfg.clock.freePosition = true;
+    cfg.clock.x = 320;
+    cfg.clock.y = 140;
+    cfg.clock.scale = 0.85f;
+    cfg.clock.opacity = 0.90f;
+    cfg.clock.wallpaperPreset = 2;
+    cfg.clock.bgRgb = 0x1E2330u;
+    cfg.clock.fgRgb = 0xD9482Du;
     cfg.widgets.push_back(cpuW);
     cfg.widgets.push_back(ramW);
     cfg.widgets.push_back(batW);
@@ -126,6 +139,17 @@ void TestJsonRoundTripAndThemes() {
     assert(multiDecoded.widgets[4].targetDrive == "D:\\");
     assert(multiDecoded.widgets[5].kind == WidgetKind::BluetoothMonitor);
     assert(multiDecoded.widgets[5].targetDevice == "Sony XM5");
+    assert(multiDecoded.clock.enabled == true);
+    assert(multiDecoded.clock.style == ClockStyle::AnalogDial);
+    assert(multiDecoded.clock.showSeconds == true);
+    assert(multiDecoded.clock.hour24 == true);
+    assert(multiDecoded.clock.dateMode == true);
+    assert(multiDecoded.clock.freePosition == true);
+    assert(multiDecoded.clock.x == 320);
+    assert(multiDecoded.clock.y == 140);
+    assert(multiDecoded.clock.wallpaperPreset == 2);
+    assert(multiDecoded.clock.bgRgb == 0x1E2330u);
+    assert(multiDecoded.clock.fgRgb == 0xD9482Du);
 
     // Deleting all widgets preserves empty widget list cleanly
     cfg.widgets.clear();
@@ -186,6 +210,51 @@ void TestPosterSearchParsers() {
     assert(tvRes.size() == 1);
     assert(tvRes[0].title == "Dark");
     assert(tvRes[0].releaseDate == "2017-12-01");
+
+    SearchPosterResult pastItem{};
+    pastItem.title = "Old Film";
+    pastItem.kind = "movie";
+    pastItem.year = "2017";
+    pastItem.releaseDate = "2017-12-01";
+    pastItem.imageUrl = "https://example.com/old.jpg";
+
+    SearchPosterResult futureItem{};
+    futureItem.title = "Future Hit";
+    futureItem.kind = "movie";
+    futureItem.year = "2029";
+    futureItem.releaseDate = "2029-05-14";
+    futureItem.imageUrl = "https://example.com/new.jpg";
+
+    const auto upcoming = FilterUpcomingPosterResults({pastItem, futureItem}, 2026, "2026-11-28");
+    assert(upcoming.size() == 1);
+    assert(upcoming[0].title == "Future Hit");
+
+    // TVmaze search + nextepisode date extraction for returning series (e.g. old S1 year, new upcoming season)
+    constexpr std::string_view kTvNextSample = R"([
+      {
+        "show": {
+          "id": 9001,
+          "name": "Panchayat",
+          "status": "Running",
+          "premiered": "2020-04-03",
+          "image": { "medium": "https://static.tvmaze.com/panchayat_s1.jpg" },
+          "_links": {
+            "nextepisode": { "href": "https://api.tvmaze.com/episodes/99901" }
+          }
+        }
+      }
+    ])";
+    const auto matches = ParseTvmazeSearchMatches(kTvNextSample);
+    assert(matches.size() == 1);
+    assert(matches[0].showId == 9001);
+    assert(matches[0].nextEpisodeUrl == "https://api.tvmaze.com/episodes/99901");
+    assert(matches[0].item.imageUrl == "https://static.tvmaze.com/panchayat_s1.jpg");
+
+    int nextSeason = 0;
+    const auto nextDate = ParseTvmazeNextEpisodeDateJson(
+        R"({"id":99901,"season":5,"number":1,"airdate":"2027-06-15"})", nextSeason);
+    assert(nextDate.has_value() && *nextDate == "2027-06-15");
+    assert(nextSeason == 5);
 }
 
 void TestGithubUpdaterParsers() {

@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -33,6 +34,22 @@ struct PosterDownloadOutcome {
     std::string error;
 };
 
+struct TvmazeShowMatch {
+    SearchPosterResult item;
+    int showId{0};
+    std::string status;
+    std::string nextEpisodeUrl;
+};
+
+[[nodiscard]] std::vector<SearchPosterResult> ParseImdbSuggestionJson(std::string_view json);
+[[nodiscard]] std::vector<TvmazeShowMatch> ParseTvmazeSearchMatches(std::string_view json);
+[[nodiscard]] std::vector<SearchPosterResult> ParseTvmazeSearchJson(std::string_view json);
+[[nodiscard]] std::optional<std::string> ParseTvmazeNextEpisodeDateJson(std::string_view json, int& outSeason);
+[[nodiscard]] std::optional<std::string> FindFirstUpcomingEpisodeDateJson(
+    std::string_view episodesJson, std::string_view todayIso, int& outSeason);
+[[nodiscard]] std::vector<SearchPosterResult> FilterUpcomingPosterResults(
+    const std::vector<SearchPosterResult>& items, int todayYear, std::string_view todayIso);
+
 class PosterSearchService {
 public:
     PosterSearchService() = default;
@@ -41,7 +58,7 @@ public:
     PosterSearchService(const PosterSearchService&) = delete;
     PosterSearchService& operator=(const PosterSearchService&) = delete;
 
-    uint64_t SearchOnline(HWND notifyHwnd, const std::string& query);
+    uint64_t SearchOnline(HWND notifyHwnd, const std::string& query, bool upcomingOnly = false);
     uint64_t DownloadPoster(HWND notifyHwnd,
                             const std::string& widgetId,
                             const SearchPosterResult& selected);
@@ -57,9 +74,5 @@ private:
     std::jthread searchThread_;
     std::jthread downloadThread_;
 };
-
-// Exposed helper for unit testing IMDb/TVmaze response parsing cleanly
-[[nodiscard]] std::vector<SearchPosterResult> ParseImdbSuggestionJson(std::string_view json);
-[[nodiscard]] std::vector<SearchPosterResult> ParseTvmazeSearchJson(std::string_view json);
 
 } // namespace inex

@@ -14,6 +14,7 @@ namespace inex {
 
 enum class SettingsSection {
     Widgets = 0,
+    Clock,
     StyleColor,
     PlacementSystem,
     About
@@ -44,6 +45,7 @@ enum class HitAction {
     TriggerFinalePreview,
     FocusTextField,
     RunOnlineSearch,
+    ToggleUpcomingFilter,
     PickSearchResult,
     BrowseLocalPoster,
     ClearLocalPoster,
@@ -61,6 +63,22 @@ enum class HitAction {
     HsvHueDrag,
     SelectCardStyle,
     SelectAnimStyle,
+    ToggleClockEnabled,
+    ToggleClockPlaceMode,
+    ResetClockCenter,
+    SelectClockStyle,
+    ToggleClockSeconds,
+    SetClock24Hour,
+    SetClockDateMode,
+    SelectClockWallpaper,
+    BrowseClockWallpaper,
+    ClearClockWallpaper,
+    PickClockBgColor,
+    PickClockFgColor,
+    ToggleClockBgPicker,
+    ToggleClockFgPicker,
+    ClockScaleSlider,
+    ClockOpacitySlider,
     WidgetScaleSlider,
     OpacitySlider,
     TogglePlaceMode,
@@ -91,6 +109,7 @@ struct SettingsUiState {
     ActiveTextField focusedField{ActiveTextField::None};
     bool selectAll{false};
     std::string searchQuery;
+    bool upcomingOnly{false};
     bool isSearching{false};
     bool isDownloadingPoster{false};
     std::string statusBanner;
@@ -115,6 +134,7 @@ struct SettingsUiState {
 
     // Inline dark HSV Color Picker state
     bool colorPickerOpen{false};
+    int hsvEditTarget{0}; // 0=customColorRgb, 1=clockBgRgb, 2=clockFgRgb
     float hsvHue{215.0f};
     float hsvSat{0.82f};
     float hsvVal{0.96f};

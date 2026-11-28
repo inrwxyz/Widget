@@ -19,6 +19,14 @@ enum class WidgetKind {
     BluetoothMonitor
 };
 
+enum class ClockStyle {
+    FlipClock = 0,
+    AnalogDial,
+    StackedBento,
+    ChronoRing,
+    CouponClock
+};
+
 enum class CardStyle {
     CouponTop = 0,   // Countdown: Coupon Card | CPU/RAM: Graph | Disk: Storage Bar | Bat: Power | BT: Stack
     DeskPad,         // Countdown: Desk Pad    | Sys: Gauge Ring / BT: Quad Rings
@@ -108,6 +116,23 @@ struct WidgetConfig {
     bool visible{true};
 };
 
+struct DesktopClockConfig {
+    bool enabled{false};
+    ClockStyle style{ClockStyle::FlipClock};
+    bool showSeconds{false};
+    bool hour24{false};
+    bool dateMode{false};
+    bool freePosition{false};
+    int x{0};
+    int y{0};
+    float scale{1.0f}; // 0.35 .. 1.35
+    float opacity{0.96f};
+    int wallpaperPreset{0}; // 0=Solid Color, 1=Midnight Wave, 2=Ocean Mesh, 3=Sunset Silk, 4=Carbon Brushed
+    std::string wallpaperPath;
+    uint32_t bgRgb{0xEBEEF4u};
+    uint32_t fgRgb{0x1C2330u};
+};
+
 struct AppConfig {
     bool launchAtStartup{false};
     bool pinBehindApps{true};
@@ -116,6 +141,7 @@ struct AppConfig {
     bool autoUpdate{false};
     std::string selectedWidgetId;
     std::vector<WidgetConfig> widgets;
+    DesktopClockConfig clock;
 };
 
 struct SearchPosterResult {
@@ -392,6 +418,36 @@ struct SearchPosterResult {
     case WidgetKind::BluetoothMonitor: return L"Bluetooth";
     }
     return L"Countdown";
+}
+
+[[nodiscard]] inline const char* ClockStyleToKey(ClockStyle s) noexcept {
+    switch (s) {
+    case ClockStyle::FlipClock: return "flip";
+    case ClockStyle::AnalogDial: return "analog";
+    case ClockStyle::StackedBento: return "bento";
+    case ClockStyle::ChronoRing: return "chrono";
+    case ClockStyle::CouponClock: return "coupon";
+    }
+    return "flip";
+}
+
+[[nodiscard]] inline ClockStyle ClockStyleFromKey(std::string_view k) noexcept {
+    if (k == "analog") return ClockStyle::AnalogDial;
+    if (k == "bento") return ClockStyle::StackedBento;
+    if (k == "chrono") return ClockStyle::ChronoRing;
+    if (k == "coupon") return ClockStyle::CouponClock;
+    return ClockStyle::FlipClock;
+}
+
+[[nodiscard]] inline const wchar_t* ClockStyleDisplayName(ClockStyle s) noexcept {
+    switch (s) {
+    case ClockStyle::FlipClock: return L"Flip Clock";
+    case ClockStyle::AnalogDial: return L"Studio Analog";
+    case ClockStyle::StackedBento: return L"Stacked Bold";
+    case ClockStyle::ChronoRing: return L"Chrono Ring";
+    case ClockStyle::CouponClock: return L"Coupon Clock";
+    }
+    return L"Flip Clock";
 }
 
 [[nodiscard]] inline const char* StyleToKey(CardStyle s) noexcept {

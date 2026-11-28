@@ -108,6 +108,10 @@ void DrawSparklineArea(ID2D1RenderTarget* target, ID2D1Factory* factory,
 
 } // namespace
 
+WidgetPixelMetrics GetWidgetMetrics(const WidgetConfig& cfg) noexcept {
+    return GetWidgetMetrics(cfg.kind, cfg.style, cfg.scale);
+}
+
 WidgetPixelMetrics GetWidgetMetrics(WidgetKind kind, CardStyle style, float scale) noexcept {
     const float sc = std::clamp(scale, 0.55f, 1.70f);
     WidgetPixelMetrics m{};
@@ -745,7 +749,7 @@ void CouponRenderer::RenderWidget(ID2D1RenderTarget* target,
                                   float originY) {
     if (!target) return;
 
-    const auto metrics = GetWidgetMetrics(cfg.kind, cfg.style, cfg.scale);
+    const auto metrics = GetWidgetMetrics(cfg);
     const float w = metrics.cardWidth;
     const float h = metrics.cardHeight;
     const float scale = (cfg.style == CardStyle::CompactStrip) ? (w / 256.0f) : (w / 224.0f);

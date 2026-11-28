@@ -1,4 +1,5 @@
 #include "settings_renderer.hpp"
+#include "clock_renderer.hpp"
 #include "../core/countdown_math.hpp"
 
 #include <windows.h>
@@ -41,8 +42,9 @@ struct NavItemDef {
     D2D1_COLOR_F badgeCol;
 };
 
-constexpr std::array<NavItemDef, 4> kNavItems{{
+constexpr std::array<NavItemDef, 5> kNavItems{{
     {SettingsSection::Widgets,         L"Widgets",          Rgba(45, 184, 166)},
+    {SettingsSection::Clock,           L"Clock",            Rgba(217, 72, 45)},
     {SettingsSection::StyleColor,      L"Style & Color",    Rgba(191, 90, 242)},
     {SettingsSection::PlacementSystem, L"Placement & Host", Rgba(255, 159, 10)},
     {SettingsSection::About,           L"About",            Rgba(99, 102, 241)},
@@ -191,12 +193,16 @@ void SettingsRenderer::DrawNavIcon(ID2D1RenderTarget* target, ID2D1SolidColorBru
 
     switch (sec) {
     case SettingsSection::Widgets: {
-        const float g = 1.6f;
-        const float s = 3.8f;
-        target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - g - s, cy - g - s, cx - g, cy - g), 1.0f, 1.0f), brush);
-        target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + g, cy - g - s, cx + g + s, cy - g), 1.0f, 1.0f), brush);
-        target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - g - s, cy + g, cx - g, cy + g + s), 1.0f, 1.0f), brush);
-        target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + g, cy + g, cx + g + s, cy + g + s), 1.0f, 1.0f), brush);
+        // Crisp bento dashboard icon (1 card + 2 mini tiles, clean 1.35px stroke)
+        target->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - 5.2f, cy - 5.2f, cx - 0.8f, cy + 5.2f), 1.3f, 1.3f), brush, 1.35f);
+        target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + 0.9f, cy - 5.2f, cx + 5.2f, cy - 0.8f), 1.3f, 1.3f), brush);
+        target->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + 0.9f, cy + 0.9f, cx + 5.2f, cy + 5.2f), 1.3f, 1.3f), brush, 1.35f);
+        break;
+    }
+    case SettingsSection::Clock: {
+        target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 4.9f, 4.9f), brush, 1.3f);
+        target->DrawLine(D2D1::Point2F(cx, cy), D2D1::Point2F(cx, cy - 3.0f), brush, 1.3f);
+        target->DrawLine(D2D1::Point2F(cx, cy), D2D1::Point2F(cx + 2.4f, cy + 1.2f), brush, 1.2f);
         break;
     }
     case SettingsSection::StyleColor: {
@@ -603,6 +609,319 @@ void SettingsRenderer::Render(ID2D1RenderTarget* target,
         }
     };
 
+    auto drawHsvPickerPanel = [&](float topY, uint32_t activeRgb) {
+        drawRowDivider(topY);
+        const float cpx = cLeft + 16.0f;
+        const float cpy = topY + 12.0f;
+        const float svW = 240.0f;
+        const float svH = 116.0f;
+        const D2D1_RECT_F svR{cpx, cpy, cpx + svW, cpy + svH};
+        addHit(svR, HitAction::HsvSatValDrag, 0, {}, true);
+
+        brush->SetColor(HsvToColor(uiState.hsvHue, 1.0f, 1.0f));
+        target->FillRoundedRectangle(D2D1::RoundedRect(svR, 5.0f, 5.0f), brush.Get());
+        {
+            ComPtr<ID2D1GradientStopCollection> stW;
+            D2D1_GRADIENT_STOP gW[2]{{0.0f, Rgba(255, 255, 255, 1.0f)}, {1.0f, Rgba(255, 255, 255, 0.0f)}};
+            if (SUCCEEDED(target->CreateGradientStopCollection(gW, 2, &stW))) {
+                ComPtr<ID2D1LinearGradientBrush> lgW;
+                if (SUCCEEDED(target->CreateLinearGradientBrush(
+                        D2D1::LinearGradientBrushProperties(D2D1::Point2F(svR.left, 0), D2D1::Point2F(svR.right, 0)),
+                        stW.Get(), &lgW))) {
+                    target->FillRoundedRectangle(D2D1::RoundedRect(svR, 5.0f, 5.0f), lgW.Get());
+                }
+            }
+            ComPtr<ID2D1GradientStopCollection> stB;
+            D2D1_GRADIENT_STOP gB[2]{{0.0f, Rgba(0, 0, 0, 0.0f)}, {1.0f, Rgba(0, 0, 0, 1.0f)}};
+            if (SUCCEEDED(target->CreateGradientStopCollection(gB, 2, &stB))) {
+                ComPtr<ID2D1LinearGradientBrush> lgB;
+                if (SUCCEEDED(target->CreateLinearGradientBrush(
+                        D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, svR.top), D2D1::Point2F(0, svR.bottom)),
+                        stB.Get(), &lgB))) {
+                    target->FillRoundedRectangle(D2D1::RoundedRect(svR, 5.0f, 5.0f), lgB.Get());
+                }
+            }
+        }
+        brush->SetColor(kColLine);
+        target->DrawRoundedRectangle(D2D1::RoundedRect(svR, 5.0f, 5.0f), brush.Get(), 0.9f);
+
+        const float rx = svR.left + uiState.hsvSat * svW;
+        const float ry = svR.top + (1.0f - uiState.hsvVal) * svH;
+        brush->SetColor(Rgba(255, 255, 255));
+        target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rx, ry), 5.5f, 5.5f), brush.Get(), 1.8f);
+
+        const D2D1_RECT_F hueR{svR.right + 16.0f, cpy, svR.right + 40.0f, cpy + svH};
+        addHit(hueR, HitAction::HsvHueDrag, 0, {}, true);
+        {
+            ComPtr<ID2D1GradientStopCollection> stH;
+            D2D1_GRADIENT_STOP gH[7]{
+                {0.00f, Rgba(255, 0, 0)}, {0.17f, Rgba(255, 255, 0)}, {0.33f, Rgba(0, 255, 0)},
+                {0.50f, Rgba(0, 255, 255)}, {0.67f, Rgba(0, 0, 255)}, {0.83f, Rgba(255, 0, 255)}, {1.00f, Rgba(255, 0, 0)}
+            };
+            if (SUCCEEDED(target->CreateGradientStopCollection(gH, 7, &stH))) {
+                ComPtr<ID2D1LinearGradientBrush> lgH;
+                if (SUCCEEDED(target->CreateLinearGradientBrush(
+                        D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, hueR.top), D2D1::Point2F(0, hueR.bottom)),
+                        stH.Get(), &lgH))) {
+                    target->FillRoundedRectangle(D2D1::RoundedRect(hueR, 5.0f, 5.0f), lgH.Get());
+                }
+            }
+        }
+        const float hueKnobY = hueR.top + (std::clamp(uiState.hsvHue, 0.0f, 360.0f) / 360.0f) * svH;
+        brush->SetColor(kColText);
+        target->DrawRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(hueR.left - 2.0f, hueKnobY - 3.0f, hueR.right + 2.0f, hueKnobY + 3.0f), 2.5f, 2.5f),
+            brush.Get(), 1.8f);
+
+        char hexTxt[16]{};
+        std::snprintf(hexTxt, sizeof(hexTxt), "#%06X", static_cast<unsigned>(activeRgb & 0xFFFFFFu));
+        const std::wstring hexW = Utf8ToUtf16(hexTxt);
+        const float infoX = hueR.right + 24.0f;
+        brush->SetColor(ToD2DColor(BuildCustomPalette(activeRgb).swatchPreview));
+        target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(infoX + 20.0f, cpy + 24.0f), 18.0f, 18.0f), brush.Get());
+        brush->SetColor(kColWinBorder);
+        target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(infoX + 20.0f, cpy + 24.0f), 18.0f, 18.0f), brush.Get(), 1.0f);
+        brush->SetColor(kColText);
+        target->DrawText(hexW.c_str(), static_cast<UINT32>(hexW.size()), fmtBody_.Get(),
+                         D2D1::RectF(infoX, cpy + 52.0f, cRight - 14.0f, cpy + 76.0f), brush.Get());
+        brush->SetColor(kColFaint);
+        target->DrawText(L"Drag to update live", 19, fmtDim_.Get(),
+                         D2D1::RectF(infoX, cpy + 76.0f, cRight - 14.0f, cpy + 98.0f), brush.Get());
+    };
+
+    auto drawClockStyleGrid = [&](const DesktopClockConfig& clk) {
+        sectionLabel(L"Clock Style");
+        beginGroupCard(94.0f);
+        struct ClockCardDef { ClockStyle st; const wchar_t* title; };
+        constexpr std::array<ClockCardDef, 5> kClkCards{{
+            {ClockStyle::FlipClock,    L"Flip Clock"},
+            {ClockStyle::AnalogDial,   L"Analog"},
+            {ClockStyle::StackedBento, L"Stacked Bold"},
+            {ClockStyle::ChronoRing,   L"Chrono Ring"},
+            {ClockStyle::CouponClock,  L"Coupon"},
+        }};
+        const float innerW = (cRight - cLeft) - 28.0f;
+        const float gap = 8.0f;
+        const float tileW = (innerW - gap * 4.0f) / 5.0f;
+        for (size_t i = 0; i < kClkCards.size(); ++i) {
+            const float tx = cLeft + 14.0f + static_cast<float>(i) * (tileW + gap);
+            const D2D1_RECT_F tr{tx, y + 10.0f, tx + tileW, y + 84.0f};
+            const int idx = addHit(tr, HitAction::SelectClockStyle, static_cast<int>(kClkCards[i].st), {}, true);
+            const bool on = (clk.style == kClkCards[i].st);
+            brush->SetColor(on ? kColCard : (isHovered(idx) ? kColHov : kColField));
+            target->FillRoundedRectangle(D2D1::RoundedRect(tr, 8.0f, 8.0f), brush.Get());
+            brush->SetColor(on ? kColAccent : kColLine);
+            target->DrawRoundedRectangle(D2D1::RoundedRect(tr, 8.0f, 8.0f), brush.Get(), on ? 1.8f : 0.7f);
+
+            const float mx = (tr.left + tr.right) * 0.5f;
+            const float my = tr.top + 26.0f;
+            if (kClkCards[i].st == ClockStyle::FlipClock) {
+                brush->SetColor(Rgba(232, 236, 244, 0.92f));
+                target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(mx - 19.0f, my - 11.0f, mx - 2.0f, my + 11.0f), 3.0f, 3.0f), brush.Get());
+                target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(mx + 2.0f, my - 11.0f, mx + 19.0f, my + 11.0f), 3.0f, 3.0f), brush.Get());
+                brush->SetColor(Rgba(24, 28, 38, 0.65f));
+                target->DrawLine(D2D1::Point2F(mx - 19.0f, my), D2D1::Point2F(mx - 2.0f, my), brush.Get(), 1.1f);
+                target->DrawLine(D2D1::Point2F(mx + 2.0f, my), D2D1::Point2F(mx + 19.0f, my), brush.Get(), 1.1f);
+            } else if (kClkCards[i].st == ClockStyle::AnalogDial) {
+                brush->SetColor(Rgba(235, 239, 246, 0.92f));
+                target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(mx - 14.0f, my - 14.0f, mx + 14.0f, my + 14.0f), 6.0f, 6.0f), brush.Get());
+                brush->SetColor(Rgba(28, 35, 48, 0.85f));
+                target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(mx, my), 9.5f, 9.5f), brush.Get(), 1.1f);
+                target->DrawLine(D2D1::Point2F(mx, my), D2D1::Point2F(mx, my - 6.0f), brush.Get(), 1.5f);
+                target->DrawLine(D2D1::Point2F(mx, my), D2D1::Point2F(mx + 5.0f, my + 2.0f), brush.Get(), 1.3f);
+            } else if (kClkCards[i].st == ClockStyle::StackedBento) {
+                brush->SetColor(Rgba(24, 28, 38));
+                target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(mx - 14.0f, my - 14.0f, mx + 14.0f, my + 14.0f), 5.0f, 5.0f), brush.Get());
+                brush->SetColor(Rgba(245, 247, 250, 0.90f));
+                target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(mx - 9.0f, my - 9.0f, mx + 1.0f, my - 1.0f), 2.0f, 2.0f), brush.Get());
+                brush->SetColor(Rgba(45, 212, 191));
+                target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(mx - 1.0f, my + 1.0f, mx + 9.0f, my + 9.0f), 2.0f, 2.0f), brush.Get());
+            } else if (kClkCards[i].st == ClockStyle::ChronoRing) {
+                brush->SetColor(Rgba(24, 28, 38));
+                target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(mx - 14.0f, my - 14.0f, mx + 14.0f, my + 14.0f), 6.0f, 6.0f), brush.Get());
+                brush->SetColor(Rgba(56, 189, 248));
+                target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(mx, my), 9.0f, 9.0f), brush.Get(), 2.2f);
+                brush->SetColor(Rgba(45, 212, 191));
+                target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(mx, my), 5.0f, 5.0f), brush.Get(), 1.4f);
+            } else {
+                brush->SetColor(Rgba(26, 28, 34));
+                target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(mx - 15.0f, my - 13.0f, mx + 15.0f, my + 13.0f), 4.0f, 4.0f), brush.Get());
+                brush->SetColor(Rgba(255, 210, 102));
+                target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(mx - 15.0f, my - 13.0f, mx + 15.0f, my - 5.0f), 3.0f, 3.0f), brush.Get());
+                brush->SetColor(Rgba(240, 244, 250, 0.85f));
+                target->DrawLine(D2D1::Point2F(mx - 8.0f, my + 4.0f), D2D1::Point2F(mx + 8.0f, my + 4.0f), brush.Get(), 2.4f);
+            }
+
+            brush->SetColor(on ? kColText : kColDim);
+            target->DrawText(kClkCards[i].title, static_cast<UINT32>(wcslen(kClkCards[i].title)), fmtSmallBold_.Get(),
+                             D2D1::RectF(tr.left + 2.0f, tr.bottom - 22.0f, tr.right - 2.0f, tr.bottom - 4.0f), brush.Get());
+        }
+        y += 104.0f;
+    };
+
+    auto drawClockWallpaperGrid = [&](const DesktopClockConfig& clk) {
+        sectionLabel(L"Wallpaper & Backdrop");
+        beginGroupCard(136.0f);
+        struct WpCardDef { int id; const wchar_t* title; D2D1_COLOR_F c0; D2D1_COLOR_F c1; };
+        constexpr std::array<WpCardDef, 5> kWpCards{{
+            {0, L"Solid Color",   Rgba(235, 238, 244), Rgba(205, 212, 224)},
+            {1, L"Midnight Wave", Rgba(16, 84, 186),   Rgba(148, 22, 114)},
+            {2, L"Ocean Mesh",    Rgba(12, 36, 78),    Rgba(22, 152, 148)},
+            {3, L"Sunset Silk",   Rgba(44, 24, 62),    Rgba(214, 92, 64)},
+            {4, L"Carbon Metal",  Rgba(40, 44, 52),    Rgba(18, 20, 26)},
+        }};
+        const bool hasCustomImg = !clk.wallpaperPath.empty();
+        const float innerW = (cRight - cLeft) - 28.0f;
+        const float gap = 8.0f;
+        const float tileW = (innerW - gap * 4.0f) / 5.0f;
+        for (size_t i = 0; i < kWpCards.size(); ++i) {
+            const float tx = cLeft + 14.0f + static_cast<float>(i) * (tileW + gap);
+            const D2D1_RECT_F tr{tx, y + 10.0f, tx + tileW, y + 76.0f};
+            const int idx = addHit(tr, HitAction::SelectClockWallpaper, kWpCards[i].id, {}, true);
+            const bool on = (!hasCustomImg && clk.wallpaperPreset == kWpCards[i].id);
+            brush->SetColor(on ? kColCard : (isHovered(idx) ? kColHov : kColField));
+            target->FillRoundedRectangle(D2D1::RoundedRect(tr, 8.0f, 8.0f), brush.Get());
+            brush->SetColor(on ? kColAccent : kColLine);
+            target->DrawRoundedRectangle(D2D1::RoundedRect(tr, 8.0f, 8.0f), brush.Get(), on ? 1.8f : 0.7f);
+
+            const D2D1_RECT_F sw{tx + 12.0f, y + 17.0f, tx + tileW - 12.0f, y + 48.0f};
+            if (kWpCards[i].id == 0) {
+                brush->SetColor(ToD2DColor(BuildCustomPalette(clk.bgRgb).swatchPreview));
+                target->FillRoundedRectangle(D2D1::RoundedRect(sw, 6.0f, 6.0f), brush.Get());
+            } else {
+                ComPtr<ID2D1GradientStopCollection> stW;
+                D2D1_GRADIENT_STOP gW[2]{{0.0f, kWpCards[i].c0}, {1.0f, kWpCards[i].c1}};
+                if (SUCCEEDED(target->CreateGradientStopCollection(gW, 2, &stW))) {
+                    ComPtr<ID2D1LinearGradientBrush> lgW;
+                    if (SUCCEEDED(target->CreateLinearGradientBrush(
+                            D2D1::LinearGradientBrushProperties(D2D1::Point2F(sw.left, sw.top),
+                                                                D2D1::Point2F(sw.right, sw.bottom)),
+                            stW.Get(), &lgW))) {
+                        target->FillRoundedRectangle(D2D1::RoundedRect(sw, 6.0f, 6.0f), lgW.Get());
+                    }
+                }
+                if (kWpCards[i].id == 4) {
+                    brush->SetColor(Rgba(255, 255, 255, 0.08f));
+                    for (float ly = sw.top + 6.0f; ly < sw.bottom - 4.0f; ly += 5.0f) {
+                        target->DrawLine(D2D1::Point2F(sw.left + 4.0f, ly),
+                                         D2D1::Point2F(sw.right - 4.0f, ly), brush.Get(), 0.8f);
+                    }
+                }
+            }
+            brush->SetColor(Rgba(255, 255, 255, 0.18f));
+            target->DrawRoundedRectangle(D2D1::RoundedRect(sw, 6.0f, 6.0f), brush.Get(), 0.8f);
+
+            brush->SetColor(on ? kColText : kColDim);
+            target->DrawText(kWpCards[i].title, static_cast<UINT32>(wcslen(kWpCards[i].title)), fmtSmallBold_.Get(),
+                             D2D1::RectF(tr.left + 2.0f, tr.bottom - 22.0f, tr.right - 2.0f, tr.bottom - 4.0f), brush.Get());
+        }
+        y += 86.0f;
+
+        drawRowDivider(y);
+        brush->SetColor(kColText);
+        target->DrawText(L"Custom Image", 12, fmtBody_.Get(), D2D1::RectF(cLeft + 14.0f, y, cLeft + 140.0f, y + 50.0f), brush.Get());
+        brush->SetColor(hasCustomImg ? kColAccent : kColFaint);
+        const wchar_t* wpStatus = hasCustomImg ? L"Wallpaper active (BG color hidden)" : L"Optional PNG/JPG backdrop";
+        target->DrawText(wpStatus, static_cast<UINT32>(wcslen(wpStatus)), fmtDim_.Get(),
+                         D2D1::RectF(cLeft + 132.0f, y, cRight - (hasCustomImg ? 204.0f : 134.0f), y + 50.0f), brush.Get());
+        if (hasCustomImg) {
+            drawButton(D2D1::RectF(cRight - 196.0f, y + 11.0f, cRight - 90.0f, y + 39.0f),
+                       L"Change...", HitAction::BrowseClockWallpaper);
+            drawButton(D2D1::RectF(cRight - 82.0f, y + 11.0f, cRight - 14.0f, y + 39.0f),
+                       L"Remove", HitAction::ClearClockWallpaper);
+        } else {
+            drawButton(D2D1::RectF(cRight - 128.0f, y + 11.0f, cRight - 14.0f, y + 39.0f),
+                       L"Browse Image...", HitAction::BrowseClockWallpaper);
+        }
+        y += 60.0f;
+    };
+
+    auto drawHexSwatchRow = [&](const wchar_t* title, uint32_t currentRgb,
+                                std::initializer_list<uint32_t> presetsRgb,
+                                HitAction pickAct, HitAction pickerToggleAct, int targetId) {
+        brush->SetColor(kColText);
+        target->DrawText(title, static_cast<UINT32>(wcslen(title)), fmtBody_.Get(),
+                         D2D1::RectF(cLeft + 14.0f, y + 6.0f, cRight - 140.0f, y + 32.0f), brush.Get());
+        const bool isPickerOnThis = (uiState.colorPickerOpen && uiState.hsvEditTarget == targetId);
+        drawButton(D2D1::RectF(cRight - 134.0f, y + 8.0f, cRight - 14.0f, y + 34.0f),
+                   isPickerOnThis ? L"Close Picker" : L"Custom Picker", pickerToggleAct);
+
+        const float swStartX = cLeft + 16.0f;
+        const float swY = y + 43.0f;
+        const float swSize = 30.0f;
+        const float swGap = 10.0f;
+        size_t i = 0;
+        bool matchedPreset = false;
+        for (uint32_t rgb : presetsRgb) {
+            const float sx = swStartX + static_cast<float>(i) * (swSize + swGap);
+            const D2D1_RECT_F hitR{sx, swY, sx + swSize, swY + swSize};
+            const int idx = addHit(hitR, pickAct, static_cast<int>(rgb), {}, true);
+            const bool active = ((currentRgb & 0xFFFFFFu) == (rgb & 0xFFFFFFu));
+            if (active) matchedPreset = true;
+            const D2D1_ELLIPSE el = D2D1::Ellipse(D2D1::Point2F(sx + swSize * 0.5f, swY + swSize * 0.5f),
+                                                  swSize * 0.44f, swSize * 0.44f);
+            brush->SetColor(ToD2DColor(BuildCustomPalette(rgb).swatchPreview));
+            target->FillEllipse(el, brush.Get());
+            if (active) {
+                brush->SetColor(kColAccent);
+                target->DrawEllipse(D2D1::Ellipse(el.point, swSize * 0.50f, swSize * 0.50f), brush.Get(), 2.0f);
+            } else if (isHovered(idx)) {
+                brush->SetColor(kColText);
+                target->DrawEllipse(D2D1::Ellipse(el.point, swSize * 0.48f, swSize * 0.48f), brush.Get(), 1.2f);
+            } else {
+                brush->SetColor(Rgba(255, 255, 255, 0.24f));
+                target->DrawEllipse(el, brush.Get(), 0.9f);
+            }
+            ++i;
+        }
+        const float sx = swStartX + static_cast<float>(i) * (swSize + swGap);
+        const D2D1_RECT_F hitR{sx, swY, sx + swSize, swY + swSize};
+        const int idx = addHit(hitR, pickerToggleAct, 0, {}, true);
+        const auto curPal = BuildCustomPalette(currentRgb);
+        const D2D1_ELLIPSE el = D2D1::Ellipse(D2D1::Point2F(sx + swSize * 0.5f, swY + swSize * 0.5f),
+                                              swSize * 0.44f, swSize * 0.44f);
+        brush->SetColor(ToD2DColor(curPal.swatchPreview));
+        target->FillEllipse(el, brush.Get());
+        if (!matchedPreset || isPickerOnThis) {
+            brush->SetColor(kColAccent);
+            target->DrawEllipse(D2D1::Ellipse(el.point, swSize * 0.50f, swSize * 0.50f), brush.Get(), 2.0f);
+        } else if (isHovered(idx)) {
+            brush->SetColor(kColText);
+            target->DrawEllipse(D2D1::Ellipse(el.point, swSize * 0.48f, swSize * 0.48f), brush.Get(), 1.2f);
+        } else {
+            brush->SetColor(Rgba(255, 255, 255, 0.35f));
+            target->DrawEllipse(el, brush.Get(), 1.0f);
+        }
+        brush->SetColor(curPal.isLight ? Rgba(18, 18, 22) : kColText);
+        target->DrawText(L"+", 1, fmtSmallBold_.Get(), hitR, brush.Get());
+        y += 92.0f;
+    };
+
+    auto drawSliderRow = [&](const wchar_t* label, float normVal, int pctValue, HitAction sliderAct, float rowH) {
+        brush->SetColor(kColText);
+        target->DrawText(label, static_cast<UINT32>(wcslen(label)), fmtBody_.Get(),
+                         D2D1::RectF(cLeft + 14.0f, y, cRight - 220.0f, y + rowH), brush.Get());
+        const D2D1_RECT_F slR{cRight - 210.0f, y + 10.0f, cRight - 58.0f, y + 34.0f};
+        addHit(slR, sliderAct, 0, {}, true);
+        const float cy = y + 22.0f;
+        brush->SetColor(kColTrack);
+        target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(slR.left, cy - 2.0f, slR.right, cy + 2.0f), 2.0f, 2.0f), brush.Get());
+        const float clamped = std::clamp(normVal, 0.0f, 1.0f);
+        const float fillX = slR.left + clamped * (slR.right - slR.left);
+        brush->SetColor(kColAccent);
+        target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(slR.left, cy - 2.0f, fillX, cy + 2.0f), 2.0f, 2.0f), brush.Get());
+        brush->SetColor(kColText);
+        target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(fillX, cy), 6.5f, 6.5f), brush.Get());
+
+        char buf[16]{};
+        std::snprintf(buf, sizeof(buf), "%d%%", pctValue);
+        const std::wstring pctW = Utf8ToUtf16(buf);
+        brush->SetColor(kColDim);
+        target->DrawText(pctW.c_str(), static_cast<UINT32>(pctW.size()), fmtDimRight_.Get(),
+                         D2D1::RectF(cRight - 54.0f, y, cRight - 14.0f, y + rowH), brush.Get());
+        y += rowH;
+    };
+
     const auto today = GetLocalToday();
 
     // =========================================================================
@@ -637,18 +956,19 @@ void SettingsRenderer::Render(ID2D1RenderTarget* target,
                 const float cx = (gr.left + gr.right) * 0.5f;
                 const D2D1_RECT_F icoBox{cx - 17.0f, gr.top + 11.0f, cx + 17.0f, gr.top + 45.0f};
                 brush->SetColor(gc.badgeCol);
-                target->FillRoundedRectangle(D2D1::RoundedRect(icoBox, 10.0f, 10.0f), brush.Get());
+                target->FillRoundedRectangle(D2D1::RoundedRect(icoBox, 9.5f, 9.5f), brush.Get());
                 DrawKindBadgeIcon(target, brush.Get(), gc.kind, icoBox);
 
                 brush->SetColor(kColText);
                 target->DrawText(gc.title, static_cast<UINT32>(wcslen(gc.title)), fmtBodyCenter_.Get(),
-                                 D2D1::RectF(gr.left + 6.0f, gr.top + 48.0f, gr.right - 6.0f, gr.top + 66.0f), brush.Get());
+                                 D2D1::RectF(gr.left + 4.0f, gr.top + 48.0f, gr.right - 4.0f, gr.top + 66.0f), brush.Get());
                 const wchar_t* subLbl = singleAdded ? L"Added · Open" : gc.subtitle;
                 brush->SetColor(singleAdded ? kColAccent : kColFaint);
                 target->DrawText(subLbl, static_cast<UINT32>(wcslen(subLbl)), fmtSmallBold_.Get(),
                                  D2D1::RectF(gr.left + 4.0f, gr.top + 66.0f, gr.right - 4.0f, gr.top + 81.0f), brush.Get());
             }
-            y += galleryH * 2.0f + galleryGap + 14.0f;
+            const size_t galleryRows = (kGalleryCards.size() + 2) / 3;
+            y += galleryH * static_cast<float>(galleryRows) + galleryGap * static_cast<float>(galleryRows - 1) + 14.0f;
 
             // 2. User's Created Widgets List (all removable!)
             sectionLabel(L"Your Widgets");
@@ -764,7 +1084,7 @@ void SettingsRenderer::Render(ID2D1RenderTarget* target,
             if (editorWidget->kind == WidgetKind::Countdown) {
                 sectionLabel(L"Online Movie / Show Lookup");
                 const float resCount = static_cast<float>(std::min<size_t>(uiState.searchResults.size(), 4));
-                const float searchCardH = 54.0f + (resCount > 0 ? (resCount * 42.0f + 8.0f) : 0.0f);
+                const float searchCardH = 86.0f + (resCount > 0 ? (resCount * 42.0f + 8.0f) : 0.0f);
                 beginGroupCard(searchCardH);
 
                 drawTextBox(D2D1::RectF(cLeft + 14.0f, y + 12.0f, cRight - 126.0f, y + 42.0f),
@@ -775,6 +1095,30 @@ void SettingsRenderer::Render(ID2D1RenderTarget* target,
                            HitAction::RunOnlineSearch, 0, {}, true);
                 y += 54.0f;
 
+                {
+                    const D2D1_RECT_F chkRow{cLeft + 14.0f, y, cLeft + 220.0f, y + 26.0f};
+                    const int chkIdx = addHit(chkRow, HitAction::ToggleUpcomingFilter, 0, {}, true);
+                    const D2D1_RECT_F boxR{cLeft + 14.0f, y + 3.0f, cLeft + 30.0f, y + 19.0f};
+                    brush->SetColor(uiState.upcomingOnly ? kColAccent : (isHovered(chkIdx) ? kColHov : kColField));
+                    target->FillRoundedRectangle(D2D1::RoundedRect(boxR, 4.0f, 4.0f), brush.Get());
+                    brush->SetColor(uiState.upcomingOnly ? kColAccent : kColLine);
+                    target->DrawRoundedRectangle(D2D1::RoundedRect(boxR, 4.0f, 4.0f), brush.Get(), 1.0f);
+                    if (uiState.upcomingOnly) {
+                        brush->SetColor(Rgba(12, 16, 18));
+                        target->DrawLine(D2D1::Point2F(boxR.left + 3.5f, boxR.top + 8.5f),
+                                         D2D1::Point2F(boxR.left + 6.8f, boxR.top + 11.8f), brush.Get(), 1.8f);
+                        target->DrawLine(D2D1::Point2F(boxR.left + 6.8f, boxR.top + 11.8f),
+                                         D2D1::Point2F(boxR.right - 3.2f, boxR.top + 4.4f), brush.Get(), 1.8f);
+                    }
+                    brush->SetColor(uiState.upcomingOnly ? kColText : kColDim);
+                    target->DrawText(L"Upcoming Movie Only", 19, fmtSmallBold_.Get(),
+                                     D2D1::RectF(cLeft + 38.0f, y, cLeft + 220.0f, y + 22.0f), brush.Get());
+                    brush->SetColor(kColFaint);
+                    target->DrawText(L"Auto-picks upcoming date & poster", 33, fmtDimRight_.Get(),
+                                     D2D1::RectF(cLeft + 220.0f, y, cRight - 14.0f, y + 22.0f), brush.Get());
+                }
+                y += 32.0f;
+
                 for (size_t i = 0; i < uiState.searchResults.size() && i < 4; ++i) {
                     const auto& r = uiState.searchResults[i];
                     drawRowDivider(y);
@@ -784,7 +1128,8 @@ void SettingsRenderer::Render(ID2D1RenderTarget* target,
                         brush->SetColor(kColHov);
                         target->FillRoundedRectangle(D2D1::RoundedRect(rr, 5.0f, 5.0f), brush.Get());
                     }
-                    const std::string line = r.title + (r.year.empty() ? "" : " (" + r.year + ")") + " · " + r.kind;
+                    const std::string dateTag = (r.releaseDate.size() == 10) ? r.releaseDate : r.year;
+                    const std::string line = r.title + (dateTag.empty() ? "" : " (" + dateTag + ")") + " · " + r.kind;
                     const std::wstring wLine = Utf8ToUtf16(line);
                     brush->SetColor(kColText);
                     target->DrawText(wLine.c_str(), static_cast<UINT32>(wLine.size()), fmtBody_.Get(),
@@ -1041,6 +1386,132 @@ void SettingsRenderer::Render(ID2D1RenderTarget* target,
             }
         }
 
+    } else if (uiState.section == SettingsSection::Clock) {
+        const bool isPlacingClock = (uiState.placingWidgetId == "__clock__");
+        sectionLabel(L"Desktop Clock");
+        beginGroupCard(102.0f);
+        brush->SetColor(kColText);
+        target->DrawText(L"Show Desktop Clock", 18, fmtBody_.Get(),
+                         D2D1::RectF(cLeft + 14.0f, y + 6.0f, cRight - 90.0f, y + 30.0f), brush.Get());
+        brush->SetColor(appCfg.clock.freePosition ? kColAccent : kColFaint);
+        const wchar_t* posSub = isPlacingClock
+            ? L"Drag clock on desktop, then click Lock Position"
+            : (appCfg.clock.freePosition ? L"Custom desktop position active · Or reset to center"
+                                         : L"Centered on desktop · Size & look configurable below");
+        target->DrawText(posSub, static_cast<UINT32>(wcslen(posSub)), fmtSmallBold_.Get(),
+                         D2D1::RectF(cLeft + 14.0f, y + 30.0f, cRight - 90.0f, y + 50.0f), brush.Get());
+        drawSwitch(cRight - 14.0f, y + 27.0f, appCfg.clock.enabled, HitAction::ToggleClockEnabled);
+        y += 54.0f;
+
+        drawRowDivider(y);
+        brush->SetColor(kColText);
+        target->DrawText(L"Desktop Position", 16, fmtBody_.Get(),
+                         D2D1::RectF(cLeft + 14.0f, y, cRight - 245.0f, y + 48.0f), brush.Get());
+        if (appCfg.clock.freePosition) {
+            drawButton(D2D1::RectF(cRight - 242.0f, y + 10.0f, cRight - 162.0f, y + 38.0f),
+                       L"Center", HitAction::ResetClockCenter);
+        }
+        drawButton(D2D1::RectF(cRight - 154.0f, y + 10.0f, cRight - 14.0f, y + 38.0f),
+                   isPlacingClock ? L"Lock Position" : L"Drag on Desktop",
+                   HitAction::ToggleClockPlaceMode, 0, {}, isPlacingClock);
+        y += 60.0f;
+
+        // Compact Live Clock Preview Stage
+        const float stageH = 196.0f;
+        const D2D1_RECT_F stR{cLeft, y, cRight, y + stageH};
+        brush->SetColor(kColField);
+        target->FillRoundedRectangle(D2D1::RoundedRect(stR, 6.0f, 6.0f), brush.Get());
+        brush->SetColor(kColLine);
+        target->DrawRoundedRectangle(D2D1::RoundedRect(stR, 6.0f, 6.0f), brush.Get(), 0.75f);
+
+        const float fitMaxW = (cRight - cLeft) - 48.0f;
+        const float fitMaxH = stageH - 36.0f;
+        const auto rawM = GetClockMetrics(appCfg.clock);
+        const float fitFactor = std::min(1.0f, std::min(fitMaxW / std::max(1.0f, rawM.cardWidth),
+                                                        fitMaxH / std::max(1.0f, rawM.cardHeight)));
+        const float drawW = rawM.cardWidth * fitFactor;
+        const float drawH = rawM.cardHeight * fitFactor;
+        const float px = (stR.left + stR.right - drawW) * 0.5f;
+        const float py = stR.top + (stageH - drawH) * 0.5f;
+        ClockRenderInfo clockPreviewInfo{};
+        RenderClockWidget(target, baseFactory.Get(), ctx.dwriteFactory(), ctx, brush.Get(),
+                          appCfg.clock, clockPreviewInfo, px, py, drawW, drawH,
+                          std::clamp(appCfg.clock.opacity, 0.15f, 1.0f));
+
+        const wchar_t* stTag = appCfg.clock.dateMode ? L"Date Mode" : ClockStyleDisplayName(appCfg.clock.style);
+        brush->SetColor(kColFaint);
+        target->DrawText(stTag, static_cast<UINT32>(wcslen(stTag)), fmtDimRight_.Get(),
+                         D2D1::RectF(stR.left + 12.0f, stR.bottom - 22.0f, stR.right - 12.0f, stR.bottom - 4.0f),
+                         brush.Get());
+        y += stageH + 12.0f;
+
+        drawClockStyleGrid(appCfg.clock);
+
+        sectionLabel(L"Clock & Date Mode");
+        beginGroupCard(appCfg.clock.dateMode ? 45.0f : 135.0f);
+        brush->SetColor(kColText);
+        target->DrawText(L"Display Mode", 12, fmtBody_.Get(), D2D1::RectF(cLeft + 14.0f, y, cRight - 190.0f, y + 45.0f), brush.Get());
+        drawSegmented(cRight - 14.0f, y + 9.5f, {{L"Clock Time", 0}, {L"Today Date", 1}},
+                      appCfg.clock.dateMode ? 1 : 0, HitAction::SetClockDateMode, 86.0f);
+        y += 45.0f;
+
+        if (!appCfg.clock.dateMode) {
+            drawRowDivider(y);
+            brush->SetColor(kColText);
+            target->DrawText(L"Show Seconds", 12, fmtBody_.Get(), D2D1::RectF(cLeft + 14.0f, y, cRight - 90.0f, y + 45.0f), brush.Get());
+            drawSwitch(cRight - 14.0f, y + 22.5f, appCfg.clock.showSeconds, HitAction::ToggleClockSeconds);
+            y += 45.0f;
+
+            drawRowDivider(y);
+            brush->SetColor(kColText);
+            target->DrawText(L"Time Format", 11, fmtBody_.Get(), D2D1::RectF(cLeft + 14.0f, y, cRight - 190.0f, y + 45.0f), brush.Get());
+            drawSegmented(cRight - 14.0f, y + 9.5f, {{L"12h AM/PM", 0}, {L"24-Hour", 1}},
+                          appCfg.clock.hour24 ? 1 : 0, HitAction::SetClock24Hour, 86.0f);
+            y += 45.0f;
+        }
+        y += 10.0f;
+
+        drawClockWallpaperGrid(appCfg.clock);
+
+        const bool showBgColor = (appCfg.clock.wallpaperPreset == 0 && appCfg.clock.wallpaperPath.empty());
+        const bool pickerInCard = uiState.colorPickerOpen &&
+            (uiState.hsvEditTarget == 2 || (uiState.hsvEditTarget == 1 && showBgColor));
+        const float baseClrH = showBgColor ? 184.0f : 92.0f;
+        const float totalClrH = baseClrH + (pickerInCard ? 144.0f : 0.0f);
+
+        sectionLabel(showBgColor ? L"Digit & Card Colors" : L"Digit & Accent Color");
+        beginGroupCard(totalClrH);
+        drawHexSwatchRow(L"Digit & Accent Color", appCfg.clock.fgRgb,
+                         {0x161B26u, 0xF4F7FCu, 0xE04832u, 0x14B8A6u, 0x3B82F6u, 0xF59E0Bu},
+                         HitAction::PickClockFgColor, HitAction::ToggleClockFgPicker, 2);
+
+        if (showBgColor) {
+            drawRowDivider(y);
+            drawHexSwatchRow(L"Card / Flip Color", appCfg.clock.bgRgb,
+                             {0xF2F4F8u, 0xEAE4D8u, 0xDDE7E1u, 0x1E2432u, 0x12151Eu, 0x2C1421u},
+                             HitAction::PickClockBgColor, HitAction::ToggleClockBgPicker, 1);
+        }
+
+        if (pickerInCard) {
+            const uint32_t editRgb = (uiState.hsvEditTarget == 1) ? appCfg.clock.bgRgb : appCfg.clock.fgRgb;
+            drawHsvPickerPanel(y, editRgb);
+            y += 144.0f;
+        }
+        y += 10.0f;
+
+        sectionLabel(L"Clock Size & Opacity");
+        beginGroupCard(90.0f);
+        drawSliderRow(L"Clock Size",
+                      (appCfg.clock.scale - 0.35f) / 1.00f,
+                      static_cast<int>(appCfg.clock.scale * 100.0f + 0.5f),
+                      HitAction::ClockScaleSlider, 45.0f);
+        drawRowDivider(y);
+        drawSliderRow(L"Opacity",
+                      (appCfg.clock.opacity - 0.15f) / 0.85f,
+                      static_cast<int>(appCfg.clock.opacity * 100.0f + 0.5f),
+                      HitAction::ClockOpacitySlider, 45.0f);
+        y += 10.0f;
+
     } else if (uiState.section == SettingsSection::StyleColor) {
         const WidgetConfig* styleTarget = FindWidgetById(appCfg, uiState.styleTargetId);
         if (!styleTarget) uiState.styleTargetId.clear();
@@ -1075,11 +1546,11 @@ void SettingsRenderer::Render(ID2D1RenderTarget* target,
             WidgetConfig previewCfg = *styleTarget;
             const float fitMaxW = (cRight - cLeft) - 44.0f;
             const float fitMaxH = stageH - 28.0f;
-            const auto rawM = GetWidgetMetrics(previewCfg.kind, previewCfg.style, styleTarget->scale);
+            const auto rawM = GetWidgetMetrics(previewCfg);
             const float fitFactor = std::min(1.0f, std::min(fitMaxW / std::max(1.0f, rawM.cardWidth),
                                                             fitMaxH / std::max(1.0f, rawM.cardHeight)));
             previewCfg.scale = styleTarget->scale * fitFactor;
-            const auto m = GetWidgetMetrics(previewCfg.kind, previewCfg.style, previewCfg.scale);
+            const auto m = GetWidgetMetrics(previewCfg);
             const auto countdown = CalculateCountdown(previewCfg.targetDate, today, previewCfg.cycle);
             WidgetRenderState rs{};
             rs.wavePhase = 1.05f;
@@ -1234,83 +1705,7 @@ void SettingsRenderer::Render(ID2D1RenderTarget* target,
             }
 
             if (uiState.colorPickerOpen) {
-                drawRowDivider(y + 92.0f);
-                const float cpx = cLeft + 16.0f;
-                const float cpy = y + 104.0f;
-                const float svW = 240.0f;
-                const float svH = 116.0f;
-                const D2D1_RECT_F svR{cpx, cpy, cpx + svW, cpy + svH};
-                addHit(svR, HitAction::HsvSatValDrag, 0, {}, true);
-
-                brush->SetColor(HsvToColor(uiState.hsvHue, 1.0f, 1.0f));
-                target->FillRoundedRectangle(D2D1::RoundedRect(svR, 5.0f, 5.0f), brush.Get());
-                {
-                    ComPtr<ID2D1GradientStopCollection> stW;
-                    D2D1_GRADIENT_STOP gW[2]{{0.0f, Rgba(255, 255, 255, 1.0f)}, {1.0f, Rgba(255, 255, 255, 0.0f)}};
-                    if (SUCCEEDED(target->CreateGradientStopCollection(gW, 2, &stW))) {
-                        ComPtr<ID2D1LinearGradientBrush> lgW;
-                        if (SUCCEEDED(target->CreateLinearGradientBrush(
-                                D2D1::LinearGradientBrushProperties(D2D1::Point2F(svR.left, 0), D2D1::Point2F(svR.right, 0)),
-                                stW.Get(), &lgW))) {
-                            target->FillRoundedRectangle(D2D1::RoundedRect(svR, 5.0f, 5.0f), lgW.Get());
-                        }
-                    }
-                    ComPtr<ID2D1GradientStopCollection> stB;
-                    D2D1_GRADIENT_STOP gB[2]{{0.0f, Rgba(0, 0, 0, 0.0f)}, {1.0f, Rgba(0, 0, 0, 1.0f)}};
-                    if (SUCCEEDED(target->CreateGradientStopCollection(gB, 2, &stB))) {
-                        ComPtr<ID2D1LinearGradientBrush> lgB;
-                        if (SUCCEEDED(target->CreateLinearGradientBrush(
-                                D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, svR.top), D2D1::Point2F(0, svR.bottom)),
-                                stB.Get(), &lgB))) {
-                            target->FillRoundedRectangle(D2D1::RoundedRect(svR, 5.0f, 5.0f), lgB.Get());
-                        }
-                    }
-                }
-                brush->SetColor(kColLine);
-                target->DrawRoundedRectangle(D2D1::RoundedRect(svR, 5.0f, 5.0f), brush.Get(), 0.9f);
-
-                const float rx = svR.left + uiState.hsvSat * svW;
-                const float ry = svR.top + (1.0f - uiState.hsvVal) * svH;
-                brush->SetColor(Rgba(255, 255, 255));
-                target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rx, ry), 5.5f, 5.5f), brush.Get(), 1.8f);
-
-                const D2D1_RECT_F hueR{svR.right + 16.0f, cpy, svR.right + 40.0f, cpy + svH};
-                addHit(hueR, HitAction::HsvHueDrag, 0, {}, true);
-                {
-                    ComPtr<ID2D1GradientStopCollection> stH;
-                    D2D1_GRADIENT_STOP gH[7]{
-                        {0.00f, Rgba(255, 0, 0)}, {0.17f, Rgba(255, 255, 0)}, {0.33f, Rgba(0, 255, 0)},
-                        {0.50f, Rgba(0, 255, 255)}, {0.67f, Rgba(0, 0, 255)}, {0.83f, Rgba(255, 0, 255)}, {1.00f, Rgba(255, 0, 0)}
-                    };
-                    if (SUCCEEDED(target->CreateGradientStopCollection(gH, 7, &stH))) {
-                        ComPtr<ID2D1LinearGradientBrush> lgH;
-                        if (SUCCEEDED(target->CreateLinearGradientBrush(
-                                D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, hueR.top), D2D1::Point2F(0, hueR.bottom)),
-                                stH.Get(), &lgH))) {
-                            target->FillRoundedRectangle(D2D1::RoundedRect(hueR, 5.0f, 5.0f), lgH.Get());
-                        }
-                    }
-                }
-                const float hueKnobY = hueR.top + (std::clamp(uiState.hsvHue, 0.0f, 360.0f) / 360.0f) * svH;
-                brush->SetColor(kColText);
-                target->DrawRoundedRectangle(
-                    D2D1::RoundedRect(D2D1::RectF(hueR.left - 2.0f, hueKnobY - 3.0f, hueR.right + 2.0f, hueKnobY + 3.0f), 2.5f, 2.5f),
-                    brush.Get(), 1.8f);
-
-                char hexTxt[16]{};
-                std::snprintf(hexTxt, sizeof(hexTxt), "#%06X", static_cast<unsigned>(styleTarget->customColorRgb & 0xFFFFFFu));
-                const std::wstring hexW = Utf8ToUtf16(hexTxt);
-                const float infoX = hueR.right + 24.0f;
-                brush->SetColor(ToD2DColor(BuildCustomPalette(styleTarget->customColorRgb).swatchPreview));
-                target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(infoX + 20.0f, cpy + 24.0f), 18.0f, 18.0f), brush.Get());
-                brush->SetColor(kColWinBorder);
-                target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(infoX + 20.0f, cpy + 24.0f), 18.0f, 18.0f), brush.Get(), 1.0f);
-                brush->SetColor(kColText);
-                target->DrawText(hexW.c_str(), static_cast<UINT32>(hexW.size()), fmtBody_.Get(),
-                                 D2D1::RectF(infoX, cpy + 52.0f, cRight - 14.0f, cpy + 76.0f), brush.Get());
-                brush->SetColor(kColFaint);
-                target->DrawText(L"Drag to update live", 19, fmtDim_.Get(),
-                                 D2D1::RectF(infoX, cpy + 76.0f, cRight - 14.0f, cpy + 98.0f), brush.Get());
+                drawHsvPickerPanel(y + 92.0f, styleTarget->customColorRgb);
             }
             y += colorCardH + 10.0f;
 
@@ -1319,29 +1714,10 @@ void SettingsRenderer::Render(ID2D1RenderTarget* target,
             sectionLabel(isCountdown ? L"Scale, Animation & Opacity" : L"Scale & Opacity");
             beginGroupCard(isCountdown ? 180.0f : 90.0f);
 
-            brush->SetColor(kColText);
-            target->DrawText(L"Widget Scale", 12, fmtBody_.Get(), D2D1::RectF(cLeft + 14.0f, y, cRight - 220.0f, y + 44.0f), brush.Get());
-            {
-                const D2D1_RECT_F slR{cRight - 210.0f, y + 10.0f, cRight - 58.0f, y + 34.0f};
-                addHit(slR, HitAction::WidgetScaleSlider, 0, {}, true);
-                const float cy = y + 22.0f;
-                brush->SetColor(kColTrack);
-                target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(slR.left, cy - 2.0f, slR.right, cy + 2.0f), 2.0f, 2.0f), brush.Get());
-                const float norm = std::clamp((styleTarget->scale - 0.60f) / 1.00f, 0.0f, 1.0f);
-                const float fillX = slR.left + norm * (slR.right - slR.left);
-                brush->SetColor(kColAccent);
-                target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(slR.left, cy - 2.0f, fillX, cy + 2.0f), 2.0f, 2.0f), brush.Get());
-                brush->SetColor(kColText);
-                target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(fillX, cy), 6.5f, 6.5f), brush.Get());
-
-                char scBuf[16]{};
-                std::snprintf(scBuf, sizeof(scBuf), "%d%%", static_cast<int>(styleTarget->scale * 100.0f + 0.5f));
-                const std::wstring scW = Utf8ToUtf16(scBuf);
-                brush->SetColor(kColDim);
-                target->DrawText(scW.c_str(), static_cast<UINT32>(scW.size()), fmtDimRight_.Get(),
-                                 D2D1::RectF(cRight - 54.0f, y, cRight - 14.0f, y + 44.0f), brush.Get());
-            }
-            y += 44.0f;
+            drawSliderRow(L"Widget Scale",
+                          (styleTarget->scale - 0.60f) / 1.00f,
+                          static_cast<int>(styleTarget->scale * 100.0f + 0.5f),
+                          HitAction::WidgetScaleSlider, 44.0f);
 
             if (isCountdown) {
                 drawRowDivider(y);
@@ -1363,29 +1739,11 @@ void SettingsRenderer::Render(ID2D1RenderTarget* target,
             }
 
             drawRowDivider(y);
-            brush->SetColor(kColText);
-            target->DrawText(L"Opacity", 7, fmtBody_.Get(), D2D1::RectF(cLeft + 14.0f, y, cRight - 220.0f, y + 45.0f), brush.Get());
-            {
-                const D2D1_RECT_F slR{cRight - 210.0f, y + 10.0f, cRight - 58.0f, y + 34.0f};
-                addHit(slR, HitAction::OpacitySlider, 0, {}, true);
-                const float cy = y + 22.0f;
-                brush->SetColor(kColTrack);
-                target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(slR.left, cy - 2.0f, slR.right, cy + 2.0f), 2.0f, 2.0f), brush.Get());
-                const float norm = std::clamp((styleTarget->opacity - 0.15f) / 0.85f, 0.0f, 1.0f);
-                const float fillX = slR.left + norm * (slR.right - slR.left);
-                brush->SetColor(kColAccent);
-                target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(slR.left, cy - 2.0f, fillX, cy + 2.0f), 2.0f, 2.0f), brush.Get());
-                brush->SetColor(kColText);
-                target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(fillX, cy), 6.5f, 6.5f), brush.Get());
-
-                char pctBuf[12]{};
-                std::snprintf(pctBuf, sizeof(pctBuf), "%d%%", static_cast<int>(styleTarget->opacity * 100.0f + 0.5f));
-                const std::wstring pctW = Utf8ToUtf16(pctBuf);
-                brush->SetColor(kColDim);
-                target->DrawText(pctW.c_str(), static_cast<UINT32>(pctW.size()), fmtDimRight_.Get(),
-                                 D2D1::RectF(cRight - 54.0f, y, cRight - 14.0f, y + 45.0f), brush.Get());
-            }
-            y += 55.0f;
+            drawSliderRow(L"Opacity",
+                          (styleTarget->opacity - 0.15f) / 0.85f,
+                          static_cast<int>(styleTarget->opacity * 100.0f + 0.5f),
+                          HitAction::OpacitySlider, 45.0f);
+            y += 10.0f;
         }
 
     } else if (uiState.section == SettingsSection::PlacementSystem) {

@@ -36,6 +36,7 @@ target_link_libraries(widget_core PUBLIC
 
 add_executable(Widget WIN32
     src/main.cpp
+    src/render/clock_renderer.cpp
     src/render/d2d_context.cpp
     src/render/coupon_renderer.cpp
     src/render/settings_renderer.cpp

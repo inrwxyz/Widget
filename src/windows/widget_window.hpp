@@ -34,20 +34,24 @@ public:
 
     [[nodiscard]] bool Create(HINSTANCE hInst, const WidgetConfig& cfg,
                               bool pinBehindApps, bool placeMode, bool snapToGrid);
+    [[nodiscard]] bool CreateClock(HINSTANCE hInst, const DesktopClockConfig& clk,
+                                   bool pinBehindApps, bool placeMode = false);
     void Destroy() noexcept;
 
     void UpdateConfig(const WidgetConfig& cfg, bool pinBehindApps, bool placeMode, bool snapToGrid);
+    void UpdateClockConfig(const DesktopClockConfig& clk, bool pinBehindApps, bool placeMode = false);
     void TriggerTearOff();
     void TriggerDayZeroFinale();
     void RefreshFrame();
 
     [[nodiscard]] const std::string& widgetId() const noexcept { return cfg_.id; }
     [[nodiscard]] WidgetKind widgetKind() const noexcept { return cfg_.kind; }
-    [[nodiscard]] bool isVisible() const noexcept { return cfg_.visible; }
+    [[nodiscard]] bool isVisible() const noexcept { return isClockMode_ ? clockCfg_.enabled : cfg_.visible; }
     [[nodiscard]] HWND hwnd() const noexcept { return hwnd_; }
 
 private:
     static constexpr UINT_PTR kAnimTimerId = 1;
+    static constexpr UINT_PTR kClockTimerId = 2;
 
     D2dContext& d2dCtx_;
     CouponRenderer& renderer_;
@@ -56,7 +60,9 @@ private:
     SnapRectsProvider getSnapRects_;
 
     HWND hwnd_{};
+    bool isClockMode_{false};
     WidgetConfig cfg_{};
+    DesktopClockConfig clockCfg_{};
     bool pinBehindApps_{true};
     bool placeMode_{false};
     bool snapToGrid_{true};
@@ -73,9 +79,19 @@ private:
     bool tearActive_{false};
     std::chrono::steady_clock::time_point finaleStart_{};
     bool finaleActive_{false};
+    std::chrono::steady_clock::time_point flipStart_{};
+    bool flipActive_{false};
+    float flipProgress_{0.0f};
     bool dragging_{false};
     POINT dragOffset_{};
     bool animTimerRunning_{false};
+    bool clockTimerRunning_{false};
+    int lastClockHour_{-1};
+    int lastClockMin_{-1};
+    int lastClockSec_{-1};
+    int prevFlipH_{-1};
+    int prevFlipM_{-1};
+    int prevFlipS_{-1};
 
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
@@ -84,6 +100,8 @@ private:
     void EnsureAnimTimer();
     void StopAnimTimerIfIdle();
     void StepAnimations();
+    void SyncClockTimer();
+    void OnClockTick();
     void ApplyZOrder();
     [[nodiscard]] bool NeedsWaveAnim() const noexcept;
     [[nodiscard]] POINT SnapPositionIfNear(int rawX, int rawY) const;

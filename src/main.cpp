@@ -57,15 +57,19 @@ private:
     TrayIcon tray_;
     std::unique_ptr<SettingsWindow> settingsWin_;
     std::vector<std::unique_ptr<WidgetWindow>> widgetWins_;
+    std::unique_ptr<WidgetWindow> clockWin_;
     std::string placingWidgetId_;
     std::string lastCheckedDayIso_;
     uint64_t telemetryTickCount_{0};
     int trayRetryCount_{0};
+    bool configLoaded_{false};
+    bool initialized_{false};
 
     static LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT HandleHostMessage(UINT msg, WPARAM wParam, LPARAM lParam);
 
     void SyncWidgets(bool snapCorners);
+    void SyncClockWindow();
     void CheckDailyRolloverAndFinale();
     void CheckTelemetryTick();
     void TriggerTearOnAllVisible();
@@ -81,6 +85,7 @@ bool WidgetApplication::Initialize(HINSTANCE hInst, bool startMinimized) {
     RepairStartupIfEnabled();
     cfg_ = LoadConfigFromDisk();
     cfg_.launchAtStartup = IsStartupEnabled();
+    configLoaded_ = true;
 
     // Prime initial telemetry readings so widgets & settings open with real values
     telemetry_.SampleCpuAndRam();
@@ -110,6 +115,7 @@ bool WidgetApplication::Initialize(HINSTANCE hInst, bool startMinimized) {
         .onConfigChanged = [this](const AppConfig&) {
             SaveConfigToDisk(cfg_);
             SyncWidgets(true);
+            SyncClockWindow();
         },
         .onTriggerTearPreview = [this]() { TriggerTearOnAllVisible(); },
         .onTriggerFinalePreview = [this]() { TriggerFinaleOnAllVisible(); },
@@ -130,12 +136,15 @@ bool WidgetApplication::Initialize(HINSTANCE hInst, bool startMinimized) {
     }
 
     SyncWidgets(true);
+    SyncClockWindow();
     CheckDailyRolloverAndFinale();
     ::SetTimer(hostHwnd_, kDateCheckTimerId, 60000, nullptr);
     ::SetTimer(hostHwnd_, kTelemetryTimerId, 1200, nullptr);
     if (cfg_.autoUpdate) {
         ::SetTimer(hostHwnd_, kAutoUpdateTimerId, 4500, nullptr);
     }
+
+    initialized_ = true;
 
     if (!startMinimized) {
         settingsWin_->ShowAndFocus();
@@ -162,6 +171,7 @@ void WidgetApplication::Shutdown() noexcept {
         ::KillTimer(hostHwnd_, kTrayRetryTimerId);
     }
     tray_.Destroy();
+    clockWin_.reset();
     widgetWins_.clear();
     if (settingsWin_) {
         settingsWin_->Destroy();
@@ -171,7 +181,39 @@ void WidgetApplication::Shutdown() noexcept {
         ::DestroyWindow(hostHwnd_);
         hostHwnd_ = nullptr;
     }
-    SaveConfigToDisk(cfg_);
+    // Critical guard: NEVER overwrite config.json if Initialize() failed before loading config!
+    if (configLoaded_ && initialized_) {
+        SaveConfigToDisk(cfg_);
+    }
+    initialized_ = false;
+    configLoaded_ = false;
+}
+
+void WidgetApplication::SyncClockWindow() {
+    if (!cfg_.clock.enabled) {
+        clockWin_.reset();
+        return;
+    }
+    const bool dragClock = (placingWidgetId_ == "__clock__");
+    if (!clockWin_) {
+        auto cw = std::make_unique<WidgetWindow>(
+            d2dCtx_, couponRenderer_, telemetry_,
+            [this](const std::string& id, int x, int y) {
+                if (id == "__clock__") {
+                    cfg_.clock.freePosition = true;
+                    cfg_.clock.x = x;
+                    cfg_.clock.y = y;
+                    SaveConfigToDisk(cfg_);
+                    if (settingsWin_) settingsWin_->Repaint();
+                }
+            },
+            nullptr);
+        if (cw->CreateClock(hInst_, cfg_.clock, cfg_.pinBehindApps, dragClock)) {
+            clockWin_ = std::move(cw);
+        }
+    } else {
+        clockWin_->UpdateClockConfig(cfg_.clock, cfg_.pinBehindApps, dragClock);
+    }
 }
 
 void WidgetApplication::SyncWidgets(bool snapCorners) {
@@ -188,7 +230,7 @@ void WidgetApplication::SyncWidgets(bool snapCorners) {
         if (wCfg.corner != CornerPreset::Custom) {
             RECT work{};
             ::SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-            const auto m = GetWidgetMetrics(wCfg.kind, wCfg.style, wCfg.scale);
+            const auto m = GetWidgetMetrics(wCfg);
             const int tw = static_cast<int>(m.totalWidth);
             const int th = static_cast<int>(m.totalHeight);
             const int margin = 20;
@@ -224,7 +266,7 @@ void WidgetApplication::SyncWidgets(bool snapCorners) {
                     out.reserve(cfg_.widgets.size());
                     for (const auto& c : cfg_.widgets) {
                         if (!c.visible || c.id == excludeId) continue;
-                        const auto om = GetWidgetMetrics(c.kind, c.style, c.scale);
+                        const auto om = GetWidgetMetrics(c);
                         const int marg = static_cast<int>(om.margin);
                         const int ox = c.customX + marg;
                         const int oy = c.customY + marg;
@@ -350,6 +392,7 @@ void WidgetApplication::TriggerFinaleOnAllVisible() {
 void WidgetApplication::SetPlacingWidgetId(const std::string& widgetId) {
     placingWidgetId_ = widgetId;
     SyncWidgets(false);
+    SyncClockWindow();
     if (settingsWin_) settingsWin_->SetPlacingWidgetId(placingWidgetId_);
 }
 
@@ -509,6 +552,7 @@ LRESULT WidgetApplication::HandleHostMessage(UINT msg, WPARAM wParam, LPARAM lPa
 
     case WM_DISPLAYCHANGE:
         SyncWidgets(true);
+        SyncClockWindow();
         return 0;
 
     case WM_POWERBROADCAST:
@@ -518,7 +562,9 @@ LRESULT WidgetApplication::HandleHostMessage(UINT msg, WPARAM wParam, LPARAM lPa
         return TRUE;
 
     case WM_QUERYENDSESSION:
-        SaveConfigToDisk(cfg_);
+        if (configLoaded_ && initialized_) {
+            SaveConfigToDisk(cfg_);
+        }
         return TRUE;
 
     default:
@@ -553,7 +599,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
     }
 
     inex::WidgetApplication app;
-    if (!app.Initialize(hInstance, startMinimized)) {
+    bool ok = app.Initialize(hInstance, startMinimized);
+    // At early Windows boot, D2D/WDDM/Explorer may take a moment to warm up
+    if (!ok && startMinimized) {
+        for (int attempt = 0; attempt < 6 && !ok; ++attempt) {
+            app.Shutdown();
+            ::Sleep(500);
+            ok = app.Initialize(hInstance, startMinimized);
+        }
+    }
+    if (!ok) {
         return 1;
     }
     return app.RunMessageLoop();

@@ -311,6 +311,32 @@ std::string SerializeAppConfig(const AppConfig& cfg) {
     os << "  \"snapToGrid\": " << (cfg.snapToGrid ? "true" : "false") << ",\n";
     os << "  \"autoUpdate\": " << (cfg.autoUpdate ? "true" : "false") << ",\n";
     os << "  \"selectedWidgetId\": " << EscapeJsonString(cfg.selectedWidgetId) << ",\n";
+
+    char clkBgHex[16]{};
+    char clkFgHex[16]{};
+    char clkScBuf[16]{};
+    char clkOpBuf[16]{};
+    std::snprintf(clkBgHex, sizeof(clkBgHex), "%06X", static_cast<unsigned>(cfg.clock.bgRgb & 0xFFFFFFu));
+    std::snprintf(clkFgHex, sizeof(clkFgHex), "%06X", static_cast<unsigned>(cfg.clock.fgRgb & 0xFFFFFFu));
+    std::snprintf(clkScBuf, sizeof(clkScBuf), "%.2f", std::clamp(cfg.clock.scale, 0.35f, 1.35f));
+    std::snprintf(clkOpBuf, sizeof(clkOpBuf), "%.2f", std::clamp(cfg.clock.opacity, 0.15f, 1.0f));
+    os << "  \"clock\": {\n";
+    os << "    \"enabled\": " << (cfg.clock.enabled ? "true" : "false") << ",\n";
+    os << "    \"style\": " << EscapeJsonString(ClockStyleToKey(cfg.clock.style)) << ",\n";
+    os << "    \"showSeconds\": " << (cfg.clock.showSeconds ? "true" : "false") << ",\n";
+    os << "    \"hour24\": " << (cfg.clock.hour24 ? "true" : "false") << ",\n";
+    os << "    \"dateMode\": " << (cfg.clock.dateMode ? "true" : "false") << ",\n";
+    os << "    \"freePosition\": " << (cfg.clock.freePosition ? "true" : "false") << ",\n";
+    os << "    \"x\": " << cfg.clock.x << ",\n";
+    os << "    \"y\": " << cfg.clock.y << ",\n";
+    os << "    \"scale\": " << clkScBuf << ",\n";
+    os << "    \"opacity\": " << clkOpBuf << ",\n";
+    os << "    \"wallpaperPreset\": " << std::clamp(cfg.clock.wallpaperPreset, 0, 4) << ",\n";
+    os << "    \"wallpaperPath\": " << EscapeJsonString(cfg.clock.wallpaperPath) << ",\n";
+    os << "    \"bgHex\": " << EscapeJsonString(clkBgHex) << ",\n";
+    os << "    \"fgHex\": " << EscapeJsonString(clkFgHex) << "\n";
+    os << "  },\n";
+
     os << "  \"widgets\": [\n";
     for (size_t i = 0; i < cfg.widgets.size(); ++i) {
         const auto& w = cfg.widgets[i];
@@ -355,6 +381,16 @@ AppConfig DeserializeAppConfig(std::string_view jsonText) {
         return CreateDefaultConfig();
     }
 
+    auto parseHexOpt = [](const JsonValue* fv, uint32_t& dst) {
+        if (!fv || !fv->isString()) return;
+        const auto hexStr = fv->asString();
+        uint32_t hexVal = 0;
+        const auto [ptr, ec] = std::from_chars(hexStr.data(), hexStr.data() + hexStr.size(), hexVal, 16);
+        if (ec == std::errc{} && ptr == hexStr.data() + hexStr.size()) {
+            dst = hexVal & 0xFFFFFFu;
+        }
+    };
+
     AppConfig cfg{};
     if (const auto* v = parsed->find("pinBehindApps")) cfg.pinBehindApps = v->asBool(true);
     if (const auto* v = parsed->find("dailyTearAnimation")) cfg.dailyTearAnimation = v->asBool(true);
@@ -362,9 +398,38 @@ AppConfig DeserializeAppConfig(std::string_view jsonText) {
     if (const auto* v = parsed->find("autoUpdate")) cfg.autoUpdate = v->asBool(false);
     if (const auto* v = parsed->find("selectedWidgetId")) cfg.selectedWidgetId = v->asString();
 
+    if (const auto* clkObj = parsed->find("clock"); clkObj && clkObj->isObject()) {
+        if (const auto* f = clkObj->find("enabled")) cfg.clock.enabled = f->asBool(false);
+        if (const auto* f = clkObj->find("style")) cfg.clock.style = ClockStyleFromKey(f->asString("flip"));
+        if (const auto* f = clkObj->find("showSeconds")) cfg.clock.showSeconds = f->asBool(false);
+        if (const auto* f = clkObj->find("hour24")) cfg.clock.hour24 = f->asBool(false);
+        if (const auto* f = clkObj->find("dateMode")) cfg.clock.dateMode = f->asBool(false);
+        if (const auto* f = clkObj->find("freePosition")) cfg.clock.freePosition = f->asBool(false);
+        if (const auto* f = clkObj->find("x")) cfg.clock.x = f->asInt(0);
+        if (const auto* f = clkObj->find("y")) cfg.clock.y = f->asInt(0);
+        if (const auto* f = clkObj->find("scale")) cfg.clock.scale = static_cast<float>(std::clamp(f->asNumber(1.0), 0.35, 1.35));
+        if (const auto* f = clkObj->find("opacity")) cfg.clock.opacity = static_cast<float>(std::clamp(f->asNumber(0.96), 0.15, 1.0));
+        if (const auto* f = clkObj->find("wallpaperPreset")) cfg.clock.wallpaperPreset = std::clamp(f->asInt(0), 0, 4);
+        if (const auto* f = clkObj->find("wallpaperPath")) cfg.clock.wallpaperPath = f->asString();
+        parseHexOpt(clkObj->find("bgHex"), cfg.clock.bgRgb);
+        parseHexOpt(clkObj->find("fgHex"), cfg.clock.fgRgb);
+    }
+
     if (const auto* arrVal = parsed->find("widgets"); arrVal && arrVal->isArray()) {
         for (const auto& item : std::get<JsonArray>(arrVal->data)) {
             if (!item.isObject()) continue;
+            // Migrate any older per-widget clock item cleanly into cfg.clock
+            if (const auto* kf = item.find("kind"); kf && kf->asString() == "clock") {
+                cfg.clock.enabled = item.find("visible") ? item.find("visible")->asBool(true) : true;
+                if (const auto* f = item.find("clockStyle")) cfg.clock.style = ClockStyleFromKey(f->asString("flip"));
+                if (const auto* f = item.find("clockSeconds")) cfg.clock.showSeconds = f->asBool(false);
+                if (const auto* f = item.find("clock24h")) cfg.clock.hour24 = f->asBool(false);
+                if (const auto* f = item.find("clockWallpaper")) cfg.clock.wallpaperPreset = std::clamp(f->asInt(0), 0, 4);
+                if (const auto* f = item.find("posterPath")) cfg.clock.wallpaperPath = f->asString();
+                parseHexOpt(item.find("clockBgHex"), cfg.clock.bgRgb);
+                parseHexOpt(item.find("clockFgHex"), cfg.clock.fgRgb);
+                continue;
+            }
             WidgetConfig w{};
             if (const auto* f = item.find("id")) w.id = f->asString();
             if (w.id.empty()) w.id = GenerateWidgetId();
@@ -385,14 +450,7 @@ AppConfig DeserializeAppConfig(std::string_view jsonText) {
                 w.animStyle = (a == 1) ? TearAnimStyle::FlipFold : ((a == 2) ? TearAnimStyle::QuickFade : TearAnimStyle::PageTear);
             }
             if (const auto* f = item.find("color")) w.color = ColorIdFromKey(f->asString("obsidian"));
-            if (const auto* f = item.find("customColorHex"); f && f->isString()) {
-                const auto hexStr = f->asString();
-                uint32_t hexVal = 0;
-                const auto [ptr, ec] = std::from_chars(hexStr.data(), hexStr.data() + hexStr.size(), hexVal, 16);
-                if (ec == std::errc{} && ptr == hexStr.data() + hexStr.size()) {
-                    w.customColorRgb = hexVal & 0xFFFFFFu;
-                }
-            }
+            parseHexOpt(item.find("customColorHex"), w.customColorRgb);
             if (const auto* f = item.find("scale")) {
                 w.scale = static_cast<float>(std::clamp(f->asNumber(1.0), 0.60, 1.60));
             } else if (const auto* fSz = item.find("size")) {
@@ -446,15 +504,33 @@ std::filesystem::path GetConfigPath() {
 
 AppConfig LoadConfigFromDisk() {
     const auto path = GetConfigPath();
-    std::ifstream in(path, std::ios::binary);
-    if (!in.is_open()) {
-        auto def = CreateDefaultConfig();
-        SaveConfigToDisk(def);
-        return def;
+    auto bakPath = path;
+    bakPath += L".bak";
+
+    auto tryRead = [](const std::filesystem::path& p, AppConfig& out) -> bool {
+        std::ifstream in(p, std::ios::binary);
+        if (!in.is_open()) return false;
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        const std::string raw = ss.str();
+        if (raw.empty()) return false;
+        const auto parsed = ParseJson(raw);
+        if (!parsed.has_value() || !parsed->isObject()) return false;
+        out = DeserializeAppConfig(raw);
+        return true;
+    };
+
+    AppConfig cfg{};
+    if (tryRead(path, cfg)) {
+        return cfg;
     }
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    return DeserializeAppConfig(ss.str());
+    if (tryRead(bakPath, cfg)) {
+        SaveConfigToDisk(cfg);
+        return cfg;
+    }
+    auto def = CreateDefaultConfig();
+    SaveConfigToDisk(def);
+    return def;
 }
 
 bool SaveConfigToDisk(const AppConfig& cfg) {
@@ -470,8 +546,14 @@ bool SaveConfigToDisk(const AppConfig& cfg) {
         out.flush();
         if (!out.good()) return false;
     }
-    return ::MoveFileExW(tmpPath.c_str(), path.c_str(),
-                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    const bool moved = ::MoveFileExW(tmpPath.c_str(), path.c_str(),
+                                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    if (moved && (!cfg.widgets.empty() || cfg.clock.enabled)) {
+        auto bakPath = path;
+        bakPath += L".bak";
+        ::CopyFileW(path.c_str(), bakPath.c_str(), FALSE);
+    }
+    return moved;
 }
 
 } // namespace inex

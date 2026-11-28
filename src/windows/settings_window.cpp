@@ -285,6 +285,13 @@ WidgetConfig* SettingsWindow::StyleTargetWidget() noexcept {
     return FindWidgetMutable(uiState_.styleTargetId);
 }
 
+WidgetConfig* SettingsWindow::ActiveContextWidget() noexcept {
+    if (uiState_.section == SettingsSection::StyleColor) {
+        if (auto* st = StyleTargetWidget()) return st;
+    }
+    return SelectedWidget();
+}
+
 std::string* SettingsWindow::ActiveFieldString() {
     switch (uiState_.focusedField) {
     case ActiveTextField::SearchQuery: return &uiState_.searchQuery;
@@ -302,13 +309,26 @@ std::string* SettingsWindow::ActiveFieldString() {
     }
 }
 
+void SettingsWindow::SyncHsvFromClock() {
+    const uint32_t src = (uiState_.hsvEditTarget == 1) ? appCfg_.clock.bgRgb : appCfg_.clock.fgRgb;
+    RgbHexToHsv(src, uiState_.hsvHue, uiState_.hsvSat, uiState_.hsvVal);
+}
+
 void SettingsWindow::SyncHsvFromWidget(const WidgetConfig& w) {
     RgbHexToHsv(w.customColorRgb, uiState_.hsvHue, uiState_.hsvSat, uiState_.hsvVal);
 }
 
-void SettingsWindow::ApplyHsvToWidget(WidgetConfig& w) {
-    w.customColorRgb = HsvToRgbHex(uiState_.hsvHue, uiState_.hsvSat, uiState_.hsvVal);
-    w.color = WidgetColorId::Custom;
+void SettingsWindow::ApplyHsvToTarget(WidgetConfig* w) {
+    const uint32_t rgb = HsvToRgbHex(uiState_.hsvHue, uiState_.hsvSat, uiState_.hsvVal);
+    if (uiState_.hsvEditTarget == 1) {
+        appCfg_.clock.bgRgb = rgb;
+        appCfg_.clock.wallpaperPreset = 0;
+    } else if (uiState_.hsvEditTarget == 2) {
+        appCfg_.clock.fgRgb = rgb;
+    } else if (w) {
+        w->customColorRgb = rgb;
+        w->color = WidgetColorId::Custom;
+    }
 }
 
 void SettingsWindow::EnsureBackbuffer(int wPx, int hPx) {
@@ -394,10 +414,10 @@ int SettingsWindow::HitTestAt(D2D1_POINT_2F pt) const noexcept {
     return -1;
 }
 
-POINT SettingsWindow::FindFreeSpotForNewWidget(WidgetKind kind, CardStyle style, float scale) const {
+POINT SettingsWindow::FindFreeSpotForNewWidget(const WidgetConfig& cfg) const {
     RECT work{};
     ::SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    const auto m = GetWidgetMetrics(kind, style, scale);
+    const auto m = GetWidgetMetrics(cfg);
     const int cardW = static_cast<int>(m.cardWidth);
     const int cardH = static_cast<int>(m.cardHeight);
     const int marg = static_cast<int>(m.margin);
@@ -419,7 +439,7 @@ POINT SettingsWindow::FindFreeSpotForNewWidget(WidgetKind kind, CardStyle style,
         bool overlaps = false;
         for (const auto& w : appCfg_.widgets) {
             if (!w.visible) continue;
-            const auto om = GetWidgetMetrics(w.kind, w.style, w.scale);
+            const auto om = GetWidgetMetrics(w);
             const int oL = w.customX + static_cast<int>(om.margin);
             const int oT = w.customY + static_cast<int>(om.margin);
             const int nL = cx + marg;
@@ -442,13 +462,19 @@ POINT SettingsWindow::FindFreeSpotForNewWidget(WidgetKind kind, CardStyle style,
 }
 
 void SettingsWindow::UpdateDragFromPt(D2D1_POINT_2F pt) {
-    auto* w = StyleTargetWidget();
-    if (!w) return;
+    WidgetConfig* w = StyleTargetWidget();
+    const bool draggingClock = (activeDrag_ == ActiveDragKind::ClockOpacity ||
+                                activeDrag_ == ActiveDragKind::ClockScale ||
+                                ((activeDrag_ == ActiveDragKind::HsvSatVal || activeDrag_ == ActiveDragKind::HsvHue) &&
+                                 (uiState_.hsvEditTarget == 1 || uiState_.hsvEditTarget == 2)));
+    if (!draggingClock && !w) return;
 
     HitAction targetAct = HitAction::None;
     switch (activeDrag_) {
     case ActiveDragKind::Opacity: targetAct = HitAction::OpacitySlider; break;
     case ActiveDragKind::WidgetScale: targetAct = HitAction::WidgetScaleSlider; break;
+    case ActiveDragKind::ClockOpacity: targetAct = HitAction::ClockOpacitySlider; break;
+    case ActiveDragKind::ClockScale: targetAct = HitAction::ClockScaleSlider; break;
     case ActiveDragKind::HsvSatVal: targetAct = HitAction::HsvSatValDrag; break;
     case ActiveDragKind::HsvHue: targetAct = HitAction::HsvHueDrag; break;
     default: return;
@@ -462,17 +488,21 @@ void SettingsWindow::UpdateDragFromPt(D2D1_POINT_2F pt) {
         const float nx = std::clamp((pt.x - h.rect.left) / spanX, 0.0f, 1.0f);
         const float ny = std::clamp((pt.y - h.rect.top) / spanY, 0.0f, 1.0f);
 
-        if (activeDrag_ == ActiveDragKind::Opacity) {
+        if (activeDrag_ == ActiveDragKind::Opacity && w) {
             w->opacity = 0.15f + nx * 0.85f;
-        } else if (activeDrag_ == ActiveDragKind::WidgetScale) {
+        } else if (activeDrag_ == ActiveDragKind::WidgetScale && w) {
             w->scale = 0.60f + nx * 1.00f;
+        } else if (activeDrag_ == ActiveDragKind::ClockOpacity) {
+            appCfg_.clock.opacity = 0.15f + nx * 0.85f;
+        } else if (activeDrag_ == ActiveDragKind::ClockScale) {
+            appCfg_.clock.scale = 0.35f + nx * 1.00f; // 35% .. 135%
         } else if (activeDrag_ == ActiveDragKind::HsvSatVal) {
             uiState_.hsvSat = nx;
             uiState_.hsvVal = 1.0f - ny;
-            ApplyHsvToWidget(*w);
+            ApplyHsvToTarget(w);
         } else if (activeDrag_ == ActiveDragKind::HsvHue) {
             uiState_.hsvHue = ny * 359.5f;
-            ApplyHsvToWidget(*w);
+            ApplyHsvToTarget(w);
         }
 
         if (actions_.onConfigChanged) actions_.onConfigChanged(appCfg_);
@@ -481,9 +511,9 @@ void SettingsWindow::UpdateDragFromPt(D2D1_POINT_2F pt) {
     }
 }
 
-void SettingsWindow::BrowseLocalImage() {
-    auto* w = SelectedWidget();
-    if (!w) return;
+void SettingsWindow::BrowseLocalImage(bool forClockWallpaper) {
+    WidgetConfig* w = forClockWallpaper ? nullptr : ActiveContextWidget();
+    if (!forClockWallpaper && !w) return;
     std::wstring fileBuf(MAX_PATH * 2, L'\0');
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
@@ -493,8 +523,15 @@ void SettingsWindow::BrowseLocalImage() {
     ofn.nMaxFile = static_cast<DWORD>(fileBuf.size());
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
     if (::GetOpenFileNameW(&ofn)) {
-        w->posterPath = Utf16ToUtf8(fileBuf.c_str());
-        uiState_.statusBanner = "Custom poster attached.";
+        const std::string pathUtf8 = Utf16ToUtf8(fileBuf.c_str());
+        if (forClockWallpaper) {
+            appCfg_.clock.wallpaperPath = pathUtf8;
+            if (uiState_.hsvEditTarget == 1) uiState_.colorPickerOpen = false;
+            uiState_.statusBanner = "Custom clock wallpaper attached.";
+        } else if (w) {
+            w->posterPath = pathUtf8;
+            uiState_.statusBanner = "Custom poster attached.";
+        }
         if (actions_.onConfigChanged) actions_.onConfigChanged(appCfg_);
         Repaint();
     }
@@ -511,7 +548,13 @@ void SettingsWindow::HandleDropFiles(HDROP hDrop) {
         std::wstring ext = p.extension().wstring();
         std::transform(ext.begin(), ext.end(), ext.begin(), ::towlower);
         if (ext == L".png" || ext == L".jpg" || ext == L".jpeg" || ext == L".webp" || ext == L".bmp") {
-            if (auto* w = SelectedWidget()) {
+            if (uiState_.section == SettingsSection::Clock) {
+                appCfg_.clock.wallpaperPath = Utf16ToUtf8(path);
+                if (uiState_.hsvEditTarget == 1) uiState_.colorPickerOpen = false;
+                uiState_.statusBanner = "Dropped clock wallpaper applied!";
+                if (actions_.onConfigChanged) actions_.onConfigChanged(appCfg_);
+                Repaint();
+            } else if (auto* w = ActiveContextWidget()) {
                 w->posterPath = Utf16ToUtf8(path);
                 uiState_.statusBanner = "Dropped poster applied!";
                 if (actions_.onConfigChanged) actions_.onConfigChanged(appCfg_);
@@ -620,7 +663,7 @@ void SettingsWindow::HandleHitClick(const HitTarget& hit, D2D1_POINT_2F pt) {
             break;
         }
 
-        const POINT spot = FindFreeSpotForNewWidget(nw.kind, nw.style, nw.scale);
+        const POINT spot = FindFreeSpotForNewWidget(nw);
         nw.customX = spot.x;
         nw.customY = spot.y;
         appCfg_.selectedWidgetId = nw.id;
@@ -774,10 +817,20 @@ void SettingsWindow::HandleHitClick(const HitTarget& hit, D2D1_POINT_2F pt) {
     case HitAction::RunOnlineSearch:
         if (!uiState_.searchQuery.empty()) {
             uiState_.isSearching = true;
-            uiState_.statusBanner = "Searching posters online...";
-            searchService_.SearchOnline(hwnd_, uiState_.searchQuery);
+            uiState_.statusBanner = uiState_.upcomingOnly ? "Searching upcoming releases..." : "Searching posters online...";
+            searchService_.SearchOnline(hwnd_, uiState_.searchQuery, uiState_.upcomingOnly);
             Repaint();
         }
+        return;
+
+    case HitAction::ToggleUpcomingFilter:
+        uiState_.upcomingOnly = !uiState_.upcomingOnly;
+        if (!uiState_.searchQuery.empty() && !uiState_.isSearching) {
+            uiState_.isSearching = true;
+            uiState_.statusBanner = uiState_.upcomingOnly ? "Filtering upcoming releases..." : "Searching all releases...";
+            searchService_.SearchOnline(hwnd_, uiState_.searchQuery, uiState_.upcomingOnly);
+        }
+        Repaint();
         return;
 
     case HitAction::PickSearchResult: {
@@ -793,11 +846,11 @@ void SettingsWindow::HandleHitClick(const HitTarget& hit, D2D1_POINT_2F pt) {
     }
 
     case HitAction::BrowseLocalPoster:
-        BrowseLocalImage();
+        BrowseLocalImage(false);
         return;
 
     case HitAction::ClearLocalPoster:
-        if (auto* w = SelectedWidget()) {
+        if (auto* w = ActiveContextWidget()) {
             w->posterPath.clear();
             uiState_.statusBanner = "Poster cleared.";
             if (actions_.onConfigChanged) actions_.onConfigChanged(appCfg_);
@@ -829,6 +882,7 @@ void SettingsWindow::HandleHitClick(const HitTarget& hit, D2D1_POINT_2F pt) {
     case HitAction::PickColorTheme:
         if (auto* w = StyleTargetWidget()) {
             w->color = static_cast<WidgetColorId>(hit.payload);
+            uiState_.hsvEditTarget = 0;
             uiState_.colorPickerOpen = false;
             if (actions_.onConfigChanged) actions_.onConfigChanged(appCfg_);
             Repaint();
@@ -836,8 +890,11 @@ void SettingsWindow::HandleHitClick(const HitTarget& hit, D2D1_POINT_2F pt) {
         return;
 
     case HitAction::ToggleCustomColorPicker:
-        uiState_.colorPickerOpen = !uiState_.colorPickerOpen;
-        if (uiState_.colorPickerOpen) {
+        if (uiState_.colorPickerOpen && uiState_.hsvEditTarget == 0) {
+            uiState_.colorPickerOpen = false;
+        } else {
+            uiState_.hsvEditTarget = 0;
+            uiState_.colorPickerOpen = true;
             if (auto* w = StyleTargetWidget()) {
                 SyncHsvFromWidget(*w);
                 w->color = WidgetColorId::Custom;
@@ -865,6 +922,167 @@ void SettingsWindow::HandleHitClick(const HitTarget& hit, D2D1_POINT_2F pt) {
             if (actions_.onConfigChanged) actions_.onConfigChanged(appCfg_);
             Repaint();
         }
+        return;
+
+    case HitAction::ToggleClockEnabled:
+        appCfg_.clock.enabled = !appCfg_.clock.enabled;
+        if (!appCfg_.clock.enabled && uiState_.placingWidgetId == "__clock__") {
+            uiState_.placingWidgetId.clear();
+            if (actions_.onSetPlaceMode) actions_.onSetPlaceMode("");
+        }
+        if (actions_.onConfigChanged) actions_.onConfigChanged(appCfg_);
+        Repaint();
+        return;
+
+    case HitAction::ToggleClockPlaceMode:
+        if (!appCfg_.clock.enabled) appCfg_.clock.enabled = true;
+        if (uiState_.placingWidgetId == "__clock__") {
+            uiState_.placingWidgetId.clear();
+        } else {
+            uiState_.placingWidgetId = "__clock__";
+        }
+        if (actions_.onSetPlaceMode) actions_.onSetPlaceMode(uiState_.placingWidgetId);
+        Repaint();
+        return;
+
+    case HitAction::ResetClockCenter:
+        appCfg_.clock.freePosition = false;
+        uiState_.placingWidgetId.clear();
+        if (actions_.onSetPlaceMode) actions_.onSetPlaceMode("");
+        if (actions_.onConfigChanged) actions_.onConfigChanged(appCfg_);
+        Repaint();
+        return;
+
+    case HitAction::SelectClockStyle:
+        appCfg_.clock.style = static_cast<ClockStyle>(std::clamp(hit.payload, 0, 4));
+        if (!appCfg_.clock.enabled) appCfg_.clock.enabled = true;
+        if (actions_.onConfigChanged) actions_.onConfigChanged(appCfg_);
+        Repaint();
+        return;
+
+    case HitAction::ToggleClockSeconds:
+        appCfg_.clock.showSeconds = !appCfg_.clock.showSeconds;
+        if (actions_.onConfigChanged) actions_.onConfigChanged(appCfg_);
+        Repaint();
+        return;
+
+    case HitAction::SetClock24Hour:
+        appCfg_.clock.hour24 = (hit.payload != 0);
+        if (actions_.onConfigChanged) actions_.onConfigChanged(appCfg_);
+        Repaint();
+        return;
+
+    case HitAction::SetClockDateMode:
+        appCfg_.clock.dateMode = (hit.payload != 0);
+        if (!appCfg_.clock.enabled) appCfg_.clock.enabled = true;
+        if (actions_.onConfigChanged) actions_.onConfigChanged(appCfg_);
+        Repaint();
+        return;
+
+    case HitAction::SelectClockWallpaper: {
+        appCfg_.clock.wallpaperPreset = std::clamp(hit.payload, 0, 4);
+        appCfg_.clock.wallpaperPath.clear();
+        if (!appCfg_.clock.enabled) appCfg_.clock.enabled = true;
+        const bool isLightBg = (appCfg_.clock.wallpaperPreset == 0) &&
+            ((((appCfg_.clock.bgRgb >> 16) & 0xFFu) * 2126u +
+              ((appCfg_.clock.bgRgb >> 8) & 0xFFu) * 7152u +
+              (appCfg_.clock.bgRgb & 0xFFu) * 722u) > 5200u * 255u);
+        const bool isLightFg = ((((appCfg_.clock.fgRgb >> 16) & 0xFFu) * 2126u +
+                                 ((appCfg_.clock.fgRgb >> 8) & 0xFFu) * 7152u +
+                                 (appCfg_.clock.fgRgb & 0xFFu) * 722u) > 5200u * 255u);
+        if (appCfg_.clock.wallpaperPreset >= 1) {
+            if (!isLightFg) appCfg_.clock.fgRgb = 0xF4F7FCu;
+        } else {
+            if (isLightBg && isLightFg) appCfg_.clock.fgRgb = 0x161B26u;
+            else if (!isLightBg && !isLightFg) appCfg_.clock.fgRgb = 0xF4F7FCu;
+        }
+        if (appCfg_.clock.wallpaperPreset > 0 && uiState_.hsvEditTarget == 1) {
+            uiState_.colorPickerOpen = false;
+        }
+        if (actions_.onConfigChanged) actions_.onConfigChanged(appCfg_);
+        Repaint();
+        return;
+    }
+
+    case HitAction::BrowseClockWallpaper:
+        BrowseLocalImage(true);
+        return;
+
+    case HitAction::ClearClockWallpaper:
+        appCfg_.clock.wallpaperPath.clear();
+        uiState_.statusBanner = "Custom clock wallpaper removed.";
+        if (actions_.onConfigChanged) actions_.onConfigChanged(appCfg_);
+        Repaint();
+        return;
+
+    case HitAction::PickClockBgColor: {
+        appCfg_.clock.bgRgb = static_cast<uint32_t>(hit.payload) & 0xFFFFFFu;
+        appCfg_.clock.wallpaperPreset = 0;
+        appCfg_.clock.wallpaperPath.clear();
+        const bool isLightBg = (((appCfg_.clock.bgRgb >> 16) & 0xFFu) * 2126u +
+                                ((appCfg_.clock.bgRgb >> 8) & 0xFFu) * 7152u +
+                                (appCfg_.clock.bgRgb & 0xFFu) * 722u) > 5200u * 255u;
+        const bool isLightFg = (((appCfg_.clock.fgRgb >> 16) & 0xFFu) * 2126u +
+                                ((appCfg_.clock.fgRgb >> 8) & 0xFFu) * 7152u +
+                                (appCfg_.clock.fgRgb & 0xFFu) * 722u) > 5200u * 255u;
+        if (isLightBg && isLightFg) appCfg_.clock.fgRgb = 0x161B26u;
+        else if (!isLightBg && !isLightFg) appCfg_.clock.fgRgb = 0xF4F7FCu;
+        uiState_.colorPickerOpen = false;
+        if (actions_.onConfigChanged) actions_.onConfigChanged(appCfg_);
+        Repaint();
+        return;
+    }
+
+    case HitAction::PickClockFgColor: {
+        appCfg_.clock.fgRgb = static_cast<uint32_t>(hit.payload) & 0xFFFFFFu;
+        if (appCfg_.clock.wallpaperPath.empty() && appCfg_.clock.wallpaperPreset == 0) {
+            const bool isLightBg = (((appCfg_.clock.bgRgb >> 16) & 0xFFu) * 2126u +
+                                    ((appCfg_.clock.bgRgb >> 8) & 0xFFu) * 7152u +
+                                    (appCfg_.clock.bgRgb & 0xFFu) * 722u) > 5200u * 255u;
+            const bool isLightFg = (((appCfg_.clock.fgRgb >> 16) & 0xFFu) * 2126u +
+                                    ((appCfg_.clock.fgRgb >> 8) & 0xFFu) * 7152u +
+                                    (appCfg_.clock.fgRgb & 0xFFu) * 722u) > 5200u * 255u;
+            if (isLightBg && isLightFg) appCfg_.clock.bgRgb = 0x161B26u;
+            else if (!isLightBg && !isLightFg) appCfg_.clock.bgRgb = 0xEFF2F7u;
+        }
+        uiState_.colorPickerOpen = false;
+        if (actions_.onConfigChanged) actions_.onConfigChanged(appCfg_);
+        Repaint();
+        return;
+    }
+
+    case HitAction::ToggleClockBgPicker:
+        if (uiState_.colorPickerOpen && uiState_.hsvEditTarget == 1) {
+            uiState_.colorPickerOpen = false;
+        } else {
+            uiState_.hsvEditTarget = 1;
+            uiState_.colorPickerOpen = true;
+            SyncHsvFromClock();
+        }
+        Repaint();
+        return;
+
+    case HitAction::ToggleClockFgPicker:
+        if (uiState_.colorPickerOpen && uiState_.hsvEditTarget == 2) {
+            uiState_.colorPickerOpen = false;
+        } else {
+            uiState_.hsvEditTarget = 2;
+            uiState_.colorPickerOpen = true;
+            SyncHsvFromClock();
+        }
+        Repaint();
+        return;
+
+    case HitAction::ClockScaleSlider:
+        activeDrag_ = ActiveDragKind::ClockScale;
+        ::SetCapture(hwnd_);
+        UpdateDragFromPt(pt);
+        return;
+
+    case HitAction::ClockOpacitySlider:
+        activeDrag_ = ActiveDragKind::ClockOpacity;
+        ::SetCapture(hwnd_);
+        UpdateDragFromPt(pt);
         return;
 
     case HitAction::SelectAnimStyle:
@@ -1191,8 +1409,8 @@ LRESULT SettingsWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             uiState_.selectAll = false;
             if (uiState_.focusedField == ActiveTextField::SearchQuery && !uiState_.searchQuery.empty()) {
                 uiState_.isSearching = true;
-                uiState_.statusBanner = "Searching posters online...";
-                searchService_.SearchOnline(hwnd_, uiState_.searchQuery);
+                uiState_.statusBanner = uiState_.upcomingOnly ? "Searching upcoming releases..." : "Searching posters online...";
+                searchService_.SearchOnline(hwnd_, uiState_.searchQuery, uiState_.upcomingOnly);
                 Repaint();
             } else {
                 if (auto* w = SelectedWidget()) ApplyDateInputSanitized(*w);

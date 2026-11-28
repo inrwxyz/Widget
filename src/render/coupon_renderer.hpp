@@ -25,6 +25,7 @@ struct WidgetRenderState {
 };
 
 [[nodiscard]] WidgetPixelMetrics GetWidgetMetrics(WidgetKind kind, CardStyle style, float scale) noexcept;
+[[nodiscard]] WidgetPixelMetrics GetWidgetMetrics(const WidgetConfig& cfg) noexcept;
 
 class CouponRenderer {
 public:

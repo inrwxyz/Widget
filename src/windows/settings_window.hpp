@@ -69,6 +69,8 @@ private:
         None = 0,
         Opacity,
         WidgetScale,
+        ClockOpacity,
+        ClockScale,
         HsvSatVal,
         HsvHue,
     };
@@ -106,21 +108,23 @@ private:
     [[nodiscard]] WidgetConfig* SelectedWidget() noexcept;
     [[nodiscard]] const WidgetConfig* SelectedWidget() const noexcept;
     [[nodiscard]] WidgetConfig* StyleTargetWidget() noexcept;
+    [[nodiscard]] WidgetConfig* ActiveContextWidget() noexcept;
     [[nodiscard]] std::string* ActiveFieldString();
 
     [[nodiscard]] D2D1_POINT_2F ClientPtToDip(LPARAM lParam) const noexcept;
     [[nodiscard]] int HitTestAt(D2D1_POINT_2F pt) const noexcept;
     void HandleHitClick(const HitTarget& hit, D2D1_POINT_2F pt);
     void HandleDropFiles(HDROP hDrop);
-    void BrowseLocalImage();
+    void BrowseLocalImage(bool forClockWallpaper = false);
     void ApplyDateInputSanitized(WidgetConfig& w);
     void HandleSearchDone();
     void HandlePosterDone();
 
+    void SyncHsvFromClock();
     void SyncHsvFromWidget(const WidgetConfig& w);
-    void ApplyHsvToWidget(WidgetConfig& w);
+    void ApplyHsvToTarget(WidgetConfig* w);
     void UpdateDragFromPt(D2D1_POINT_2F pt);
-    [[nodiscard]] POINT FindFreeSpotForNewWidget(WidgetKind kind, CardStyle style, float scale) const;
+    [[nodiscard]] POINT FindFreeSpotForNewWidget(const WidgetConfig& cfg) const;
 };
 
 } // namespace inex
