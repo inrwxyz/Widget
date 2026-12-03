@@ -45,3 +45,6 @@ desktop.ini
 .env.*
 *.key
 *.pem
+
+# Local agent instructions (never push to public GitHub)
+AGENTS.md
