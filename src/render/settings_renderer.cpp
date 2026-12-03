@@ -159,30 +159,29 @@ void SettingsRenderer::DrawBrandSquircleLogo(ID2D1RenderTarget* target,
                                              ID2D1SolidColorBrush* brush,
                                              D2D1_RECT_F box) const {
     const float sz = box.right - box.left;
-    const float pad = sz * 0.032f;
-    const float gap = sz * 0.130f;
-    const float tileSz = (sz - pad * 2.0f - gap) * 0.5f;
-    const float tileRad = tileSz * 0.28f;
-    const float x0 = box.left + pad;
-    const float y0 = box.top + pad;
-    const float x1 = x0 + tileSz + gap;
-    const float y1 = y0 + tileSz + gap;
+    const float sqRad = sz * 0.225f;
 
-    // Top-Left: Warm Gold (#FFD266)
-    brush->SetColor(Rgba(255, 210, 102));
-    target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0, y0, x0 + tileSz, y0 + tileSz), tileRad, tileRad), brush);
+    // Matte black squircle + crisp hairline border
+    brush->SetColor(Rgba(12, 12, 12));
+    target->FillRoundedRectangle(D2D1::RoundedRect(box, sqRad, sqRad), brush);
+    brush->SetColor(Rgba(52, 52, 60));
+    target->DrawRoundedRectangle(D2D1::RoundedRect(box, sqRad, sqRad), brush, std::max(0.75f, sz * 0.025f));
 
-    // Top-Right: Sky Blue (#60B7FF)
-    brush->SetColor(Rgba(96, 183, 255));
-    target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x1, y0, x1 + tileSz, y0 + tileSz), tileRad, tileRad), brush);
-
-    // Bottom-Left: Coral Red (#FD4755)
-    brush->SetColor(Rgba(253, 71, 85));
-    target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0, y1, x0 + tileSz, y1 + tileSz), tileRad, tileRad), brush);
-
-    // Bottom-Right: Mint Emerald (#00E499)
-    brush->SetColor(Rgba(0, 228, 153));
-    target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x1, y1, x1 + tileSz, y1 + tileSz), tileRad, tileRad), brush);
+    // Monochrome Modular Bento Grid (matching Widget Option 1 icon)
+    brush->SetColor(Rgba(255, 255, 255));
+    const auto r = [&](float lx, float ty, float rx, float by) -> D2D1_RECT_F {
+        return D2D1::RectF(box.left + sz * lx, box.top + sz * ty, box.left + sz * rx, box.top + sz * by);
+    };
+    // Left vertical pill
+    target->FillRoundedRectangle(D2D1::RoundedRect(r(0.18f, 0.23f, 0.37f, 0.77f), sz * 0.095f, sz * 0.095f), brush);
+    // Top-right wide card
+    target->FillRoundedRectangle(D2D1::RoundedRect(r(0.43f, 0.23f, 0.82f, 0.46f), sz * 0.08f, sz * 0.08f), brush);
+    // Bottom-middle rounded square
+    target->FillRoundedRectangle(D2D1::RoundedRect(r(0.43f, 0.52f, 0.60f, 0.77f), sz * 0.055f, sz * 0.055f), brush);
+    // Bottom-right circle
+    target->FillEllipse(D2D1::Ellipse(
+        D2D1::Point2F(box.left + sz * 0.725f, box.top + sz * 0.645f),
+        sz * 0.115f, sz * 0.115f), brush);
 }
 
 void SettingsRenderer::DrawNavIcon(ID2D1RenderTarget* target, ID2D1SolidColorBrush* brush,

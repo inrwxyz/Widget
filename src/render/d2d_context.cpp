@@ -104,6 +104,12 @@ void D2dContext::InvalidateImageCache(const std::string& utf8Path) {
 
 UniqueIcon D2dContext::CreateAppIcon(int sizePx) const {
     if (sizePx <= 0) sizePx = 32;
+    if (HICON resIcon = reinterpret_cast<HICON>(::LoadImageW(
+            ::GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1),
+            IMAGE_ICON, sizePx, sizePx, LR_DEFAULTCOLOR))) {
+        return UniqueIcon{resIcon};
+    }
+
     BITMAPV5HEADER bi{};
     bi.bV5Size = sizeof(BITMAPV5HEADER);
     bi.bV5Width = sizePx;
@@ -122,8 +128,7 @@ UniqueIcon D2dContext::CreateAppIcon(int sizePx) const {
         screenDc.get(), reinterpret_cast<BITMAPINFO*>(&bi), DIB_RGB_COLORS, &bits, nullptr, 0)};
     if (!colorBmp || !bits) return nullptr;
 
-    // Render user's exact Widget squircle logo:
-    // Dark squircle (#18181C) + 2x2 grid: top-left white rounded square, top-right & bottom-left grey squares, bottom-right blue circle (#2F7BFF)
+    // Fallback monochrome Widget Bento Grid squircle (#0C0C0C + #FFFFFF shapes)
     auto* px = static_cast<uint32_t*>(bits);
     const float sz = static_cast<float>(sizePx);
 
@@ -157,10 +162,8 @@ UniqueIcon D2dContext::CreateAppIcon(int sizePx) const {
                (ch(sr, dr) << 16) | (ch(sg, dg) << 8) | ch(sb, db);
     };
 
-    const float cMid = sz * 0.5f;
-    const float tileOffset = sz * 0.266f;
-    const float tileHalf = sz * 0.203f;
-    const float tileRad = tileHalf * 0.56f;
+    const float sqHalf = sz * 0.47f;
+    const float sqRad = sz * 0.22f;
 
     for (int y = 0; y < sizePx; ++y) {
         for (int x = 0; x < sizePx; ++x) {
@@ -168,22 +171,20 @@ UniqueIcon D2dContext::CreateAppIcon(int sizePx) const {
             const float fy = static_cast<float>(y) + 0.5f;
 
             uint32_t col = 0;
+            const float dBg = sdRoundedBox(fx, fy, sz * 0.5f, sz * 0.5f, sqHalf, sqHalf, sqRad);
+            col = blendPx(col, 0xFF0C0C0Cu, 0.5f - dBg);
 
-            // Top-Left: Warm Gold Squircle (#FFD266)
-            const float dTL = sdRoundedBox(fx, fy, cMid - tileOffset, cMid - tileOffset, tileHalf, tileHalf, tileRad);
-            col = blendPx(col, 0xFFFFD266u, 0.5f - dTL);
+            const float dLeft = sdRoundedBox(fx, fy, sz * 0.275f, sz * 0.50f, sz * 0.095f, sz * 0.27f, sz * 0.095f);
+            col = blendPx(col, 0xFFFFFFFFu, 0.5f - dLeft);
 
-            // Top-Right: Sky Blue Squircle (#60B7FF)
-            const float dTR = sdRoundedBox(fx, fy, cMid + tileOffset, cMid - tileOffset, tileHalf, tileHalf, tileRad);
-            col = blendPx(col, 0xFF60B7FFu, 0.5f - dTR);
+            const float dTop = sdRoundedBox(fx, fy, sz * 0.625f, sz * 0.345f, sz * 0.195f, sz * 0.115f, sz * 0.08f);
+            col = blendPx(col, 0xFFFFFFFFu, 0.5f - dTop);
 
-            // Bottom-Left: Coral Red Squircle (#FD4755)
-            const float dBL = sdRoundedBox(fx, fy, cMid - tileOffset, cMid + tileOffset, tileHalf, tileHalf, tileRad);
-            col = blendPx(col, 0xFFFD4755u, 0.5f - dBL);
+            const float dMid = sdRoundedBox(fx, fy, sz * 0.515f, sz * 0.645f, sz * 0.085f, sz * 0.125f, sz * 0.055f);
+            col = blendPx(col, 0xFFFFFFFFu, 0.5f - dMid);
 
-            // Bottom-Right: Mint Emerald Squircle (#00E499)
-            const float dBR = sdRoundedBox(fx, fy, cMid + tileOffset, cMid + tileOffset, tileHalf, tileHalf, tileRad);
-            col = blendPx(col, 0xFF00E499u, 0.5f - dBR);
+            const float dCir = std::hypot(fx - sz * 0.725f, fy - sz * 0.645f) - (sz * 0.115f);
+            col = blendPx(col, 0xFFFFFFFFu, 0.5f - dCir);
 
             px[y * sizePx + x] = col;
         }
